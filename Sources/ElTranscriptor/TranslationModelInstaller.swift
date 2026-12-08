@@ -26,7 +26,7 @@ enum TranslationModelInstaller {
             let view = DownloadView(source: source, target: target, onFinish: { completion.finish($0) })
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 210),
                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            w.title = "ElTranscriptor"
+            w.title = "El Transcriptor"
             w.isReleasedWhenClosed = false
             w.contentView = NSHostingView(rootView: view)
             w.center()

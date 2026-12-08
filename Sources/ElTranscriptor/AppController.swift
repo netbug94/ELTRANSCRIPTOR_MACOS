@@ -34,7 +34,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         window = TranscriptWindow { [weak self] in self?.clear() }
         NSApp.mainMenu = makeMainMenu()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "captions.bubble", accessibilityDescription: "ElTranscriptor")
+        statusItem.button?.image = NSImage(systemSymbolName: "captions.bubble", accessibilityDescription: "El Transcriptor")
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
@@ -150,7 +150,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Silence between sentences is normal; only never having heard anything is a problem.
         if !heardSound, Date().timeIntervalSince(listeningSince) > 8 {
             window.notices.show(.silence, "Only silence so far",
-                                detail: "If something is playing, allow ElTranscriptor under Screen & System Audio Recording.",
+                                detail: "If something is playing, allow El Transcriptor under Screen & System Audio Recording.",
                                 offerSettings: true)
         } else {
             window.notices.hide(.silence)
@@ -253,7 +253,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit ElTranscriptor", action: #selector(NSApplication.terminate), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit El Transcriptor", action: #selector(NSApplication.terminate), keyEquivalent: "q")
     }
 
     private func submenu(of menu: NSMenu, _ title: String) -> NSMenu {
@@ -273,9 +273,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The menu bar of the app itself, so ⌘C, ⌘A, ⌘M, ⌘W and ⌘Q work.
     private func makeMainMenu() -> NSMenu {
         let main = NSMenu()
-        let app = submenu(of: main, "ElTranscriptor")
-        app.addItem(withTitle: "Hide ElTranscriptor", action: #selector(NSApplication.hide), keyEquivalent: "h")
-        app.addItem(withTitle: "Quit ElTranscriptor", action: #selector(NSApplication.terminate), keyEquivalent: "q")
+        let app = submenu(of: main, "El Transcriptor")
+        app.addItem(withTitle: "Hide El Transcriptor", action: #selector(NSApplication.hide), keyEquivalent: "h")
+        app.addItem(withTitle: "Quit El Transcriptor", action: #selector(NSApplication.terminate), keyEquivalent: "q")
         let edit = submenu(of: main, "Edit")
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")

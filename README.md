@@ -1,4 +1,4 @@
-# ElTranscriptor
+# El Transcriptor
 
 Live transcript of whatever your Mac is playing, with optional translation. Everything runs on
 the Mac. Needs macOS 26.4+ on Apple silicon.
@@ -22,9 +22,8 @@ The app is signed locally, so macOS asks for the audio permission again after ea
 ## Check without the window
 
 ```bash
-open -n -W --stdout /tmp/eltranscriptor.log /Applications/ElTranscriptor.app --args --check
+open -n -W --stdout /tmp/eltranscriptor.log "/Applications/El Transcriptor.app" --args --check
 ```
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](LICENSE.md): noncommercial use only.

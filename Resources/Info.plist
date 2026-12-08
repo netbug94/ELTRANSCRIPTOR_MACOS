@@ -2,8 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleName</key><string>ElTranscriptor</string>
-	<key>CFBundleDisplayName</key><string>ElTranscriptor</string>
+	<key>CFBundleName</key><string>El Transcriptor</string>
+	<key>CFBundleDisplayName</key><string>El Transcriptor</string>
 	<key>CFBundleIdentifier</key><string>app.eltranscriptor.ElTranscriptor</string>
 	<key>CFBundleExecutable</key><string>ElTranscriptor</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
@@ -13,8 +13,8 @@
 	<key>LSMinimumSystemVersion</key><string>26.4</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>ElTranscriptor listens to the audio your Mac is playing to transcribe it. Audio never leaves your Mac.</string>
+	<string>El Transcriptor listens to the audio your Mac is playing to transcribe it. Audio never leaves your Mac.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>ElTranscriptor transcribes speech on this Mac. Audio never leaves your Mac.</string>
+	<string>El Transcriptor transcribes speech on this Mac. Audio never leaves your Mac.</string>
 </dict>
 </plist>

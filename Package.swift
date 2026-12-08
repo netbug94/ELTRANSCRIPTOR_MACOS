@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "ElTranscriptor",
+    name: "ELTRANSCRIPTOR-MACOS",
     platforms: [.macOS("26.4")],
     targets: [
         .target(name: "TranscriptorCore"),
