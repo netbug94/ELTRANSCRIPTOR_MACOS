@@ -14,7 +14,7 @@ final class TranscriptWindow {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 550),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
-        window.title = "ElTranscriptor"
+        window.title = "El Transcriptor"
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 320, height: 240)
         window.collectionBehavior = [.fullScreenPrimary]
