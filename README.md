@@ -5,7 +5,7 @@ the Mac. Needs macOS 26.4+ on Apple silicon.
 
 - One box when no translation is chosen (or both languages are the same); two boxes side by side otherwise
   (the window doubles its width).
-- Menu-bar icon: Pause, Spoken Language, Translate To, Listen To, Microphone, Identify Speakers.
+- Menu-bar icon: Pause, Spoken Language, Translate To, Listen To, Microphone, Identify Speakers, Auto-Save.
 - Identify Speakers (on by default) marks who says what, each in their own color: Person 1, Person 2… up to 8 voices. It runs
   on the Mac after downloading a 200 MB voice model once. Clear starts again at Person 1. Very short
   replies, people talking at once and similar voices can be marked wrong.
@@ -14,6 +14,9 @@ the Mac. Needs macOS 26.4+ on Apple silicon.
   were said. Without headphones the microphone also hears the others; what the Mac plays is subtracted from it
   (a 20 MB model, downloaded once), but headphones work best.
 - Translate (top right) or Translate To in the menu adds the second box.
+- Auto-Save (title bar or menu, off by default) keeps a Markdown file of the conversation up to date in the folder
+  El Transcriptor on the Desktop: both sides in order, each turn's translation below it. Every launch and every
+  Clear starts a new file, and so does editing the file while it is being saved; your edited one is left alone.
 - Click the language above a box to change it.
 - Each box has Copy (everything in it) at its bottom right; it follows new text unless you
   scroll up.

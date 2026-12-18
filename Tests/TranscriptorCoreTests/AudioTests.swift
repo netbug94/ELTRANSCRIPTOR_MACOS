@@ -20,6 +20,43 @@ import Testing
     #expect(voice.filter { $0 == 0.1 }.count == 256 * 28)
 }
 
+@Test func smallBlocksAreJoined() throws {
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+    var collector = BlockCollector(format: format)
+    var sent: [SourceAudio] = []
+    func play(_ blocks: Range<Int>, from begin: Double) {
+        for block in blocks {
+            let samples = (0..<512).map { Float(block * 512 + $0) }
+            collector.add(samples, bytes: 2048, at: begin + Double(block * 512) / 48_000) { sent.append($0) }
+        }
+    }
+    play(0..<20, from: 10)
+    #expect(sent.count == 2)
+    // After a pause, what was left comes first, at its own time.
+    play(20..<40, from: 15)
+    #expect(sent.flatMap(\.pcm.samples).prefix(20 * 512) == (0..<(20 * 512)).map { Float($0) }[...])
+    for block in sent {
+        let first = Double(block.pcm.samples[0])
+        #expect(abs(block.time - ((first < 20 * 512 ? 10 : 15) + first / 48_000)) < 0.001)
+    }
+}
+
+/// Playback comes in longer blocks than the microphone, so its first block after a silence arrives late.
+@Test(arguments: [0.0, 0.013, 0.029, 0.041]) func noPlaybackIsMissedWhenTheMacStartsPlaying(offset: Double) {
+    var pairing = EchoPairing()
+    var events: [(now: Double, time: Double, count: Int, playback: Bool)] = []
+    for i in 0..<100 { events.append((Double(i + 1) * 0.04 + 0.01, Double(i) * 0.04, 640, false)) }
+    // Silent for two seconds, then sound.
+    for i in 0..<20 { events.append((2 + offset + Double(i + 1) * 0.1 + 0.03, 2 + offset + Double(i) * 0.1, 1600, true)) }
+    var compared = 0
+    for event in events.sorted(by: { $0.now < $1.now }) {
+        let piece = pairing.add([Float](repeating: 1, count: event.count), toPlayback: event.playback, at: 100 + event.time, now: 100 + event.now)
+        compared += piece?.playback.filter { $0 == 1 }.count ?? 0
+    }
+    // All of it was compared but what came last.
+    #expect(compared >= Int((4 - 2 - offset) * 16_000) - 100)
+}
+
 /// A microphone that hears nothing, or cannot be started.
 private final class SilentSource: AudioSource, @unchecked Sendable {
     let broken: Bool

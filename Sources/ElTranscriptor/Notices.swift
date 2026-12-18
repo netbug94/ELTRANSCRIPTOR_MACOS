@@ -6,7 +6,7 @@ import AppKit
 final class Notices: NSStackView {
     /// In the order they are stacked.
     enum Kind: Int, CaseIterable {
-        case problem, silence, state, voices, translation, microphone, confirmClear, copied, nothingToCopy
+        case problem, notSaved, silence, state, voices, translation, microphone, autoSave, confirmClear, copied, nothingToCopy
     }
 
     private var cards: [Kind: NoticeCard] = [:]
@@ -16,6 +16,8 @@ final class Notices: NSStackView {
         super.init(frame: frame)
         orientation = .vertical
         spacing = 6
+        // Only as tall as the cards; the text boxes get the rest.
+        setHuggingPriority(.required, for: .vertical)
         isHidden = true
     }
 
@@ -55,9 +57,9 @@ final class Notices: NSStackView {
 
     private func color(of kind: Kind) -> NSColor {
         switch kind {
-        case .problem, .confirmClear: .systemRed
+        case .problem, .notSaved, .confirmClear: .systemRed
         case .silence, .translation, .microphone: .systemOrange
-        case .state, .voices, .nothingToCopy: .systemBlue
+        case .state, .voices, .autoSave, .nothingToCopy: .systemBlue
         case .copied: .systemGreen
         }
     }
@@ -67,6 +69,7 @@ final class Notices: NSStackView {
 enum PrivacyPane: String {
     case systemAudio = "Privacy_ScreenCapture"
     case microphone = "Privacy_Microphone"
+    case files = "Privacy_FilesAndFolders"
 }
 
 /// A tinted card: a title, and optionally an explanation and a button to System Settings.
@@ -94,6 +97,7 @@ private final class NoticeCard: NSBox {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 6
+        stack.setHuggingPriority(.required, for: .vertical)
         stack.translatesAutoresizingMaskIntoConstraints = false
         guard let content = contentView else { return }
         content.addSubview(stack)

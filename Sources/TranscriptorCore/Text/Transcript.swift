@@ -16,7 +16,8 @@ public struct Transcript: Sendable {
     public private(set) var lines: [Line] = []
     private var segmenter = SentenceSegmenter()
     private var volatile = ""
-    private var nextID = 0
+    /// The `id` of the next line. Never used twice, not even after `clear`.
+    public private(set) var nextID = 0
     /// The person saying the unfinished sentence.
     private var person: Int?
     /// When the unfinished sentence began.

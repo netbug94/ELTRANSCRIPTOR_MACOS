@@ -11,7 +11,7 @@ private final class Screen {
     init() {
         _ = NSApplication.shared
         for key in ["windowIsWide", "windowIsTall", "NSWindow Frame main"] { UserDefaults.standard.removeObject(forKey: key) }
-        window = TranscriptWindow(onClear: {}, onClearMicrophone: {}, onToggleMicrophone: {}, conversation: { "" })
+        window = TranscriptWindow(onClear: {}, onClearMicrophone: {}, onToggleMicrophone: {}, onToggleAutoSave: {}, conversation: { "" })
         window.setTwoBoxes(false)
         window.setMicrophoneBox(false)
     }
@@ -111,6 +111,57 @@ private final class Screen {
         #expect(showing(.nothingToCopy) == [false, false, false, false])
         window.copyBoth()
         #expect(showing(.copied) == [true, false, true, false])
+    }
+
+    /// The box is updated in place, so after any change it has to hold the same as when written in one go.
+    @Test func theBoxShowsExactlyTheTranscript() throws {
+        let pane = Screen().window.original
+        let box = try #require((pane.textBox as? NSScrollView)?.documentView as? NSTextView)
+        var transcript = Transcript()
+        func check() {
+            let finished = transcript.paragraphs(.original)
+            pane.show(title: "x", finished: finished, live: transcript.liveText)
+            let expected = finished.map { $0.mark + $0.text } + (transcript.liveText.isEmpty ? [] : [transcript.liveText])
+            #expect(box.string == expected.joined(separator: "\n"))
+            let solid = (Transcript.text(finished) as NSString).length
+            box.textStorage?.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: solid)) { color, _, _ in
+                #expect(color as? NSColor != .secondaryLabelColor)
+            }
+        }
+        for round in 1...2 {
+            for (text, speaker) in [(" Hello there everyone.", 0), (" ¿Qué tal? 👋🏽 Muy bien.", 0), (" I agree with that.", 1), (" And", 1), (" also this.", 0)] {
+                transcript.setLive(text)
+                check()
+                transcript.commit(text, speaker: round == 1 ? speaker : nil)
+                check()
+            }
+            transcript.flush()
+            check()
+            transcript.clear()
+            check()
+        }
+    }
+
+    /// Every place a message can appear in, in every layout, with the window small and large.
+    @Test(arguments: [(false, false), (false, true), (true, false), (true, true)])
+    func messagesAreOnlyAsTallAsTheirText(translation: Bool, microphone: Bool) async throws {
+        let window = Screen().window
+        window.setTwoBoxes(translation)
+        window.setMicrophoneBox(microphone)
+        var places = [("top", window.notices), ("audio", window.original.notices)]
+        if translation { places.append(("translation", window.translation.notices)) }
+        if microphone { places.append(("microphone", window.microphone.notices)) }
+        for height in [420.0, 800] {
+            window.window.setFrame(NSRect(x: 0, y: 0, width: 600, height: height), display: true)
+            for (place, notices) in places {
+                notices.show(.autoSave, "Auto-Save is on", detail: "One line of detail.")
+                try await Task.sleep(for: .milliseconds(50))
+                window.window.layoutIfNeeded()
+                #expect((30...70).contains(notices.frame.height), "\(place) at \(height): \(notices.frame.height)")
+                #expect(window.original.textBox.frame.height > 60, "audio text with a message at \(place), \(height)")
+                notices.hide(.autoSave)
+            }
+        }
     }
 
     /// Clicking a button or a language several times in a row must not leave the app stuck.

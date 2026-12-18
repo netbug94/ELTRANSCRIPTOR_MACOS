@@ -22,8 +22,8 @@ public final class TranscriptionPipeline: @unchecked Sendable {
     private var stopped = false
     /// Seconds of audio given to the recognizer.
     private var heard = 0.0
-    /// Called with the loudest sample of every block of audio. Set before `run`.
-    public var onLevel: (@Sendable (Float) -> Void)?
+    /// Called once, when the first sound that is not silence arrives. Set before `run`.
+    public var onSound: (@Sendable () -> Void)?
 
     public init(source: AudioSource, recognizer: SpeechRecognizer, speakers: SpeakerTracker? = nil) {
         self.source = source
@@ -131,7 +131,10 @@ public final class TranscriptionPipeline: @unchecked Sendable {
         recognizer.feed(buffer)
         heard += Double(buffer.frameLength) / buffer.format.sampleRate
         speakers?.append(audio)
-        onLevel?(AudioConditioner.peak(buffer))
+        if let onSound, AudioConditioner.peak(buffer) > 0 {
+            self.onSound = nil
+            onSound()
+        }
     }
 
     public func stop() async {

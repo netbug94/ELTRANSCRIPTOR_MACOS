@@ -28,8 +28,7 @@ func runCheck(_ arguments: [String]) -> Never {
         } catch { print("no voice model: \(error)") }
         let pipeline = TranscriptionPipeline(source: source, recognizer: SpeechRecognizer(language: language),
                                              speakers: speakers)
-        let peak = Peak()
-        pipeline.onLevel = { peak.note($0) }
+        pipeline.onSound = { print("sound arrived") }
         fileSource?.onEnd = { Task { await pipeline.stop() } }
         if file == nil {
             Task {
@@ -50,15 +49,7 @@ func runCheck(_ arguments: [String]) -> Never {
             print("error: \(error)")
             exit(1)
         }
-        print("loudest sample: \(peak.value) (0 means only silence arrived)")
         exit(0)
     }
     dispatchMain()
-}
-
-private final class Peak: @unchecked Sendable {
-    private let lock = NSLock()
-    private var loudest: Float = 0
-    func note(_ v: Float) { lock.withLock { loudest = max(loudest, v) } }
-    var value: Float { lock.withLock { loudest } }
 }

@@ -114,17 +114,16 @@ public final class ProcessTapSource: AudioSource, @unchecked Sendable {
     }
 
     private func startIO(_ format: AVAudioFormat, _ onBuffer: @escaping @Sendable (SourceAudio) -> Void) throws {
+        // The system delivers tiny blocks, about a hundred a second. Handing on every one of them would keep
+        // waking the rest of the app, which is what costs power.
+        nonisolated(unsafe) var collector = BlockCollector(format: format)
         let block: AudioDeviceIOBlock = { _, input, inputTime, _, _ in
             let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
             guard let source = buffers.first, let data = source.mData, source.mDataByteSize > 0 else { return }
-            let frames = AVAudioFrameCount(source.mDataByteSize / format.streamDescription.pointee.mBytesPerFrame)
-            guard let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return }
-            pcm.frameLength = frames
-            if let destination = pcm.mutableAudioBufferList.pointee.mBuffers.mData {
-                memcpy(destination, data, Int(source.mDataByteSize))
-            }
             let time = inputTime.pointee
-            onBuffer(SourceAudio(pcm: pcm, hostTime: time.mFlags.contains(.hostTimeValid) ? time.mHostTime : nil))
+            collector.add(data, bytes: Int(source.mDataByteSize),
+                          at: time.mFlags.contains(.hostTimeValid) ? AVAudioTime.seconds(forHostTime: time.mHostTime) : SourceAudio.now,
+                          onBuffer)
         }
         var proc: AudioDeviceIOProcID?
         try check(AudioDeviceCreateIOProcIDWithBlock(&proc, aggregateID, queue, block), "AudioDeviceCreateIOProcIDWithBlock")
