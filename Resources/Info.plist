@@ -14,6 +14,8 @@
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>El Transcriptor listens to the audio your Mac is playing to transcribe it. Audio never leaves your Mac.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>El Transcriptor transcribes what you say when you turn on the microphone. Audio never leaves your Mac.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>El Transcriptor transcribes speech on this Mac. Audio never leaves your Mac.</string>
 </dict>

@@ -5,7 +5,16 @@ the Mac. Needs macOS 26.4+ on Apple silicon.
 
 - One box when no translation is chosen (or both languages are the same); two boxes side by side otherwise
   (the window doubles its width).
-- Menu-bar icon: Pause, Spoken Language, Translate To, Listen To.
+- Menu-bar icon: Pause, Spoken Language, Translate To, Listen To, Microphone, Identify Speakers.
+- Identify Speakers (on by default) marks who says what, each in their own color: Person 1, Person 2… up to 8 voices. It runs
+  on the Mac after downloading a 200 MB voice model once. Clear starts again at Person 1. Very short
+  replies, people talking at once and similar voices can be marked wrong.
+- Add Mic (title bar, or Microphone in the menu) transcribes what you say into a box of its own, marked "Mic input", with its
+  own language, Copy and Clear; it is never translated. Copy Both copies both sides in the order they
+  were said. Without headphones the microphone also hears the others; what the Mac plays is subtracted from it
+  (a 20 MB model, downloaded once), but headphones work best.
+- Translate (top right) or Translate To in the menu adds the second box.
+- Click the language above a box to change it.
 - Each box has Copy (everything in it) at its bottom right; it follows new text unless you
   scroll up.
 - The red Clear button, bottom left, needs a second click within 3 seconds.
@@ -50,7 +59,13 @@ permission again after each new build.
 open -n -W --stdout /tmp/eltranscriptor.log "/Applications/El Transcriptor.app" --args --check
 ```
 
+Add `--seconds N` to listen longer, `--no-text` to print word counts instead of words, or an audio file to
+transcribe that.
+
 ## License
+
+Voices are told apart with [FluidAudio](https://github.com/FluidInference/FluidAudio) (Apache 2.0) and NVIDIA's
+Nemotron 3 Diarization model.
 
 [PolyForm Noncommercial 1.0.0](LICENSE.md): free for noncommercial use only. The software is
 provided as is, without any warranty, and the authors are not liable for damages arising from it.

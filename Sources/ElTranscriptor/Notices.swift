@@ -6,7 +6,7 @@ import AppKit
 final class Notices: NSStackView {
     /// In the order they are stacked.
     enum Kind: Int, CaseIterable {
-        case problem, silence, state, confirmClear, copied
+        case problem, silence, state, voices, translation, microphone, confirmClear, copied
     }
 
     private var cards: [Kind: NoticeCard] = [:]
@@ -22,11 +22,11 @@ final class Notices: NSStackView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     /// Shows or updates a notice. With `seconds`, it goes away by itself.
-    func show(_ kind: Kind, _ title: String, detail: String? = nil, offerSettings: Bool = false,
+    func show(_ kind: Kind, _ title: String, detail: String? = nil, settings: PrivacyPane? = nil,
               for seconds: Double? = nil) {
         timers[kind]?.cancel()
         let card = cards[kind] ?? add(kind)
-        card.set(title: title, detail: detail, offerSettings: offerSettings, color: color(of: kind))
+        card.set(title: title, detail: detail, settings: settings, color: color(of: kind))
         isHidden = false
         if let seconds {
             timers[kind] = Task {
@@ -54,11 +54,17 @@ final class Notices: NSStackView {
     private func color(of kind: Kind) -> NSColor {
         switch kind {
         case .problem, .confirmClear: .systemRed
-        case .silence: .systemOrange
-        case .state: .systemBlue
+        case .silence, .translation: .systemOrange
+        case .state, .voices, .microphone: .systemBlue
         case .copied: .systemGreen
         }
     }
+}
+
+/// Where in Privacy & Security a permission is given.
+enum PrivacyPane: String {
+    case systemAudio = "Privacy_ScreenCapture"
+    case microphone = "Privacy_Microphone"
 }
 
 /// A tinted card: a title, and optionally an explanation and a button to System Settings.
@@ -66,6 +72,7 @@ final class Notices: NSStackView {
 private final class NoticeCard: NSBox {
     private let heading = NSTextField(wrappingLabelWithString: "")
     private let detailLabel = NSTextField(wrappingLabelWithString: "")
+    private var pane: PrivacyPane?
     private let settingsButton = NSButton(title: "Open Settings", target: nil, action: nil)
 
     override init(frame: NSRect) {
@@ -98,17 +105,18 @@ private final class NoticeCard: NSBox {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func set(title: String, detail: String?, offerSettings: Bool, color: NSColor) {
+    func set(title: String, detail: String?, settings: PrivacyPane?, color: NSColor) {
         heading.stringValue = title
         detailLabel.stringValue = detail ?? ""
         detailLabel.isHidden = detail == nil
-        settingsButton.isHidden = !offerSettings
+        settingsButton.isHidden = settings == nil
+        pane = settings
         borderColor = color.withAlphaComponent(0.6)
         fillColor = color.withAlphaComponent(0.12)
     }
 
     @objc private func openSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+        if let pane, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane.rawValue)") {
             NSWorkspace.shared.open(url)
         }
     }

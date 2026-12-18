@@ -10,6 +10,15 @@ public protocol AudioSource: AnyObject, Sendable {
 /// A block of audio in the source's native format.
 public struct SourceAudio: @unchecked Sendable {
     public let pcm: AVAudioPCMBuffer
+    /// When its first sample was played or heard, in seconds on the system clock.
+    public let time: Double
+
+    public init(pcm: AVAudioPCMBuffer, time: Double = SourceAudio.now) {
+        self.pcm = pcm
+        self.time = time
+    }
+
+    public static var now: Double { AVAudioTime.seconds(forHostTime: mach_absolute_time()) }
 }
 
 /// Plays an audio file into the pipeline at real-time pace, silently (used by `--check FILE`).
@@ -26,12 +35,14 @@ public final class FileAudioSource: AudioSource, @unchecked Sendable {
         let format = file.processingFormat
         let frames = AVAudioFrameCount(format.sampleRate / 10)
         let audio = file
+        let begin = SourceAudio.now
         queue.async { [self] in
             while !stopped, audio.framePosition < audio.length {
+                let time = begin + Double(audio.framePosition) / format.sampleRate
                 guard let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
                       (try? audio.read(into: pcm, frameCount: frames)) != nil, pcm.frameLength > 0 else { break }
-                Thread.sleep(forTimeInterval: 0.1)
-                onBuffer(SourceAudio(pcm: pcm))
+                Thread.sleep(forTimeInterval: max(0, begin + Double(audio.framePosition) / format.sampleRate - SourceAudio.now))
+                onBuffer(SourceAudio(pcm: pcm, time: time))
             }
             if !stopped { onEnd?() }
         }

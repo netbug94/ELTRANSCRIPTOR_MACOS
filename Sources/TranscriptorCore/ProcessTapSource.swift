@@ -116,7 +116,7 @@ public final class ProcessTapSource: AudioSource, @unchecked Sendable {
     }
 
     private func startIO(_ format: AVAudioFormat, _ onBuffer: @escaping @Sendable (SourceAudio) -> Void) throws {
-        let block: AudioDeviceIOBlock = { _, input, _, _, _ in
+        let block: AudioDeviceIOBlock = { _, input, inputTime, _, _ in
             let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
             guard let source = buffers.first, let data = source.mData, source.mDataByteSize > 0 else { return }
             let frames = AVAudioFrameCount(source.mDataByteSize / format.streamDescription.pointee.mBytesPerFrame)
@@ -125,7 +125,9 @@ public final class ProcessTapSource: AudioSource, @unchecked Sendable {
             if let destination = pcm.mutableAudioBufferList.pointee.mBuffers.mData {
                 memcpy(destination, data, Int(source.mDataByteSize))
             }
-            onBuffer(SourceAudio(pcm: pcm))
+            let time = inputTime.pointee
+            onBuffer(SourceAudio(pcm: pcm, time: time.mFlags.contains(.hostTimeValid)
+                ? AVAudioTime.seconds(forHostTime: time.mHostTime) : SourceAudio.now))
         }
         var proc: AudioDeviceIOProcID?
         try check(AudioDeviceCreateIOProcIDWithBlock(&proc, aggregateID, queue, block), "AudioDeviceCreateIOProcIDWithBlock")
