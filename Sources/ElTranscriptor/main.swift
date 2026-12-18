@@ -2,7 +2,7 @@ import AppKit
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 if arguments.first == "--check" {
-    runCheck(file: arguments.dropFirst().first)
+    runCheck(Array(arguments.dropFirst()))
 }
 
 let app = NSApplication.shared

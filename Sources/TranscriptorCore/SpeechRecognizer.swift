@@ -10,12 +10,14 @@ public struct ASRResult: Sendable, Equatable {
     public var isFinal: Bool
     public var audioStart: Double
     public var audioEnd: Double
+    public var words: [TimedWord]
 
-    public init(text: String, isFinal: Bool, audioStart: Double, audioEnd: Double) {
+    public init(text: String, isFinal: Bool, audioStart: Double, audioEnd: Double, words: [TimedWord] = []) {
         self.text = text
         self.isFinal = isFinal
         self.audioStart = audioStart
         self.audioEnd = audioEnd
+        self.words = words
     }
 }
 
@@ -62,12 +64,13 @@ public final class SpeechRecognizer: @unchecked Sendable {
         let module: any SpeechModule
         if language.isDictation {
             let t = DictationTranscriber(locale: language.locale, contentHints: [], transcriptionOptions: [.punctuation],
-                                         reportingOptions: [.volatileResults, .frequentFinalization], attributeOptions: [])
+                                         reportingOptions: [.volatileResults, .frequentFinalization],
+                                         attributeOptions: [.audioTimeRange])
             dictation = t
             module = t
         } else {
             let t = SpeechTranscriber(locale: language.locale, transcriptionOptions: [],
-                                      reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
+                                      reportingOptions: [.volatileResults, .fastResults], attributeOptions: [.audioTimeRange])
             speech = t
             module = t
         }
@@ -127,7 +130,20 @@ public final class SpeechRecognizer: @unchecked Sendable {
     }
 
     private static func convert(_ text: AttributedString, _ range: CMTimeRange, _ isFinal: Bool) -> ASRResult {
-        ASRResult(text: String(text.characters), isFinal: isFinal,
-                  audioStart: range.start.seconds, audioEnd: range.end.seconds)
+        var words: [TimedWord] = []
+        if isFinal {
+            for run in text.runs {
+                let piece = String(text[run.range].characters)
+                if let time = run.audioTimeRange {
+                    words.append(TimedWord(text: piece, start: time.start.seconds, end: time.end.seconds))
+                } else if words.isEmpty {
+                    words.append(TimedWord(text: piece, start: range.start.seconds, end: range.start.seconds))
+                } else {
+                    words[words.count - 1].text += piece
+                }
+            }
+        }
+        return ASRResult(text: String(text.characters), isFinal: isFinal,
+                         audioStart: range.start.seconds, audioEnd: range.end.seconds, words: words)
     }
 }

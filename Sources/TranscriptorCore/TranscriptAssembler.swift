@@ -10,6 +10,7 @@ public struct TranscriptAssembler: Sendable {
         public var text: String
         public var start: Double
         public var end: Double
+        public var words: [TimedWord] = []
     }
 
     public enum Change: Sendable, Equatable {
@@ -37,7 +38,7 @@ public struct TranscriptAssembler: Sendable {
         // Text without a single letter or digit is treated as silence.
         var text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) }) { text = "" }
-        let segment = Segment(text: text, start: r.audioStart, end: r.audioEnd)
+        let segment = Segment(text: text, start: r.audioStart, end: r.audioEnd, words: r.words)
 
         if r.isFinal {
             // A final result supersedes any volatile guess that overlaps it.

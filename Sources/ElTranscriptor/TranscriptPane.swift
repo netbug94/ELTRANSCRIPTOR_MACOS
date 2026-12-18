@@ -1,18 +1,31 @@
 import AppKit
+import TranscriptorCore
 
-/// One titled box of text with its own Copy button, which copies all of it. Follows new text while scrolled to the
+/// One box of text with its own Copy button, which copies all of it. Its title is the language; clicking it
+/// offers the others. Follows new text while scrolled to the
 /// bottom; stays put once you scroll up.
 @MainActor
 final class TranscriptPane: NSView {
-    private let title = NSTextField(labelWithString: "")
+    private let title = NSButton(title: "", target: nil, action: nil)
     private let textView: NSTextView
     private let scrollView = NSScrollView()
     private let liveButton = NSButton(title: "↓ Back to live", target: nil, action: nil)
     private let copyButton = NSButton(title: "Copy", target: nil, action: nil)
+    private var header = NSStackView()
     private var footer = NSStackView()
-    private var finished = ""
+    private var finished: [Transcript.Paragraph] = []
+    /// One per person, in order; the voice model knows at most eight.
+    private static let personColors: [NSColor] = [
+        .systemBlue, .systemOrange, .systemGreen, .systemPink, .systemPurple, .systemTeal, .systemBrown, .systemRed,
+    ]
     private var live = ""
+    /// Whether new text is followed. Only the user's own scrolling changes it, not the box changing size.
+    private var following = true
+    private var pinning = false
+    private var checkScheduled = false
     var onCopy: () -> Void = {}
+    /// Fills the menu that opens from the title.
+    var fillLanguageMenu: (NSMenu) -> Void = { _ in }
 
     override init(frame: NSRect) {
         textView = NSTextView(usingTextLayoutManager: false)
@@ -30,6 +43,14 @@ final class TranscriptPane: NSView {
         scrollView.borderType = .bezelBorder
 
         title.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
+        title.isBordered = false
+        title.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 9, weight: .bold))
+        title.imagePosition = .imageTrailing
+        title.imageHugsTitle = true
+        title.toolTip = "Change language"
+        title.target = self
+        title.action = #selector(openLanguageMenu)
         title.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         copyButton.target = self
@@ -43,10 +64,11 @@ final class TranscriptPane: NSView {
             view.setContentHuggingPriority(.init(1), for: .horizontal)
             return view
         }
-        let header = NSStackView(views: [title, spacer(), liveButton])
+        header = NSStackView(views: [title, spacer(), liveButton])
         footer = NSStackView(views: [spacer(), copyButton])
         let stack = NSStackView(views: [header, scrollView, footer])
         stack.orientation = .vertical
+        stack.distribution = .fill
         stack.spacing = 6
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
@@ -65,6 +87,13 @@ final class TranscriptPane: NSView {
         scrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled),
                                                name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        for view in [scrollView.contentView, textView] {
+            view.postsFrameChangedNotifications = true
+            NotificationCenter.default.addObserver(self, selector: #selector(resized),
+                                                   name: NSView.frameDidChangeNotification, object: view)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(userScrolled),
+                                               name: NSScrollView.didLiveScrollNotification, object: scrollView)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -74,22 +103,40 @@ final class TranscriptPane: NSView {
         footer.insertArrangedSubview(view, at: 0)
     }
 
+    /// Puts a button at the right end of the title row.
+    func addToTopRight(_ view: NSView) {
+        view.setContentCompressionResistancePriority(.required, for: .horizontal)
+        header.addArrangedSubview(view)
+    }
+
+    /// The text box itself, for lining things up with it.
+    var textBox: NSView { scrollView }
+
     private var isAtBottom: Bool {
         scrollView.contentView.bounds.maxY >= textView.frame.height - 12
     }
 
     /// `live` is drawn dimmed after the finished text.
-    func show(title newTitle: String, finished: String, live: String) {
-        title.stringValue = newTitle
+    func show(title newTitle: String, finished: [Transcript.Paragraph], live: String) {
+        if title.title != newTitle { title.title = newTitle }
         guard finished != self.finished || live != self.live, let storage = textView.textStorage else { return }
         self.finished = finished
         self.live = live
-        let follow = isAtBottom
 
         let body: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 16), .foregroundColor: NSColor.labelColor]
         var dim = body
         dim[.foregroundColor] = NSColor.secondaryLabelColor
-        let text = NSMutableAttributedString(string: finished, attributes: body)
+        let text = NSMutableAttributedString()
+        for paragraph in finished {
+            if text.length > 0 { text.append(NSAttributedString(string: "\n", attributes: body)) }
+            if !paragraph.mark.isEmpty {
+                text.append(NSAttributedString(string: paragraph.mark, attributes: [
+                    .font: NSFont.boldSystemFont(ofSize: 16),
+                    .foregroundColor: paragraph.person.map { Self.personColors[($0 - 1) % Self.personColors.count] } ?? .labelColor,
+                ]))
+            }
+            text.append(NSAttributedString(string: paragraph.text, attributes: body))
+        }
         if !live.isEmpty { text.append(NSAttributedString(string: (finished.isEmpty ? "" : "\n") + live, attributes: dim)) }
 
         // Replace only what changed so a selection higher up survives.
@@ -100,26 +147,70 @@ final class TranscriptPane: NSView {
         // Re-style the last lines too: dimmed text turns solid without its characters changing.
         same = new.paragraphRange(for: NSRange(location: max(0, same - 1), length: 0)).location
         let selection = textView.selectedRange()
+        pinning = true  // our own edit is not the user scrolling
         storage.replaceCharacters(in: NSRange(location: same, length: old.length - same),
                                   with: text.attributedSubstring(from: NSRange(location: same, length: new.length - same)))
         if NSMaxRange(selection) <= new.length { textView.setSelectedRange(selection) }
+        pinning = false
 
-        if follow { backToLive() }
+        if following { backToLive() }
+    }
+
+    @objc private func openLanguageMenu() {
+        let menu = NSMenu()
+        fillLanguageMenu(menu)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: title.isFlipped ? title.bounds.maxY + 4 : -4), in: title)
     }
 
     @objc private func backToLive() {
+        following = true
+        pinning = true
+        defer { pinning = false }
         if let container = textView.textContainer { textView.layoutManager?.ensureLayout(for: container) }
         textView.sizeToFit()
         textView.scrollToEndOfDocument(nil)
         liveButton.isHidden = true
     }
 
+    /// The wheel, the trackpad or the scroller.
+    @objc private func userScrolled() {
+        following = isAtBottom
+        liveButton.isHidden = following
+    }
+
+    /// The text moved: the user scrolled (then `userScrolled` follows right away) or the layout changed.
     @objc private func scrolled() {
-        liveButton.isHidden = isAtBottom
+        guard !pinning else { return }
+        if let event = NSApp.currentEvent, ProcessInfo.processInfo.systemUptime - event.timestamp < 0.1,
+           window?.firstResponder === textView,
+           (event.type == .keyDown && event.specialKey != nil)
+            || (event.type == .leftMouseDragged && textView.selectedRange().length > 0) {
+            // Page Up and the like, or selecting past the edge of the box.
+            return userScrolled()
+        }
+        checkSoon()
+    }
+
+    /// The box or its text changed size, which is never the user scrolling.
+    @objc private func resized() {
+        guard !pinning, following else { return }
+        backToLive()
+        // AppKit can move the text once more when it finishes the layout.
+        checkSoon()
+    }
+
+    private func checkSoon() {
+        guard following, !checkScheduled else { return }
+        checkScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            checkScheduled = false
+            if following, !isAtBottom { backToLive() }
+        }
     }
 
     @objc private func copyAll() {
-        let all = [finished, live].filter { !$0.isEmpty }.joined(separator: "\n")
+        let all = [Transcript.text(finished), live].filter { !$0.isEmpty }.joined(separator: "\n")
         guard !all.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(all, forType: .string)
