@@ -26,16 +26,12 @@ public final class EchoRemover: @unchecked Sendable {
 /// A microphone that does not hear the Mac's own loudspeakers. Until the model is loaded, or if
 /// something fails, it passes the microphone through unchanged.
 public final class EchoFreeMicrophone: AudioSource, @unchecked Sendable {
-    /// Microphone sound and what the Mac played at the same time, equally long.
-    private typealias Piece = (microphone: [Float], playback: [Float])
-
     private static let sampleRate = AVAudioFormat.mono16k.sampleRate
-    /// What the Mac plays is compared slightly early: the echo can only come after it.
-    private static let lead = 0.03
-    /// How much microphone sound to hold back for the Mac's sound belonging to it: plenty while that is
-    /// arriving, little while the Mac is silent and may send nothing at all.
-    private static let waitWhilePlaying = 1.0
-    private static let waitWhileSilent = 0.1
+    /// The model is the most expensive part of the app. It rests once the Mac has been silent this long,
+    /// when no echo can be left in the room.
+    private static let restAfter = 2.0
+    /// Playback quieter than this (-70 dB) leaves no echo.
+    private static let silence: Float = 0.0003
 
     private let microphone: AudioSource
     private let playback: AudioSource
@@ -43,10 +39,8 @@ public final class EchoFreeMicrophone: AudioSource, @unchecked Sendable {
     private let queue = DispatchQueue(label: "ElTranscriptor.echo", qos: .userInitiated)
     private var microphoneConditioner = AudioConditioner(output: .mono16k)
     private var playbackConditioner = AudioConditioner(output: .mono16k)
-    private var heard = Timeline()
-    private var played = Timeline()
-    private var lastPlayed = -Double.infinity
-    private var output: AsyncStream<Piece>.Continuation?
+    private var pairing = EchoPairing()
+    private var output: AsyncStream<EchoPairing.Piece>.Continuation?
 
     public init(microphone: AudioSource = MicrophoneSource(), playback: AudioSource = ProcessTapSource(target: .systemWide),
                 remover: EchoRemover) {
@@ -56,18 +50,31 @@ public final class EchoFreeMicrophone: AudioSource, @unchecked Sendable {
     }
 
     public func start(_ onBuffer: @escaping @Sendable (SourceAudio) -> Void) throws {
-        let (pieces, output) = AsyncStream<Piece>.makeStream()
+        let (pieces, output) = AsyncStream<EchoPairing.Piece>.makeStream()
         queue.sync { self.output = output }
         Task { [remover] in
             var stream: LocalVqeStream?
             var gate = ResidueGate()
+            var silentFor = Double.infinity
             for await piece in pieces {
-                if stream == nil { stream = await remover.makeStream() }
+                let silent = !piece.playback.contains { abs($0) > Self.silence }
+                silentFor = silent ? silentFor + Double(piece.playback.count) / Self.sampleRate : 0
                 var clean = piece.microphone
-                if let stream, let result = try? await stream.enhance(mic: piece.microphone, reference: piece.playback) {
-                    clean = gate.filter(result, original: piece.microphone)
+                do {
+                    if silentFor < Self.restAfter {
+                        if stream == nil { stream = await remover.makeStream() }
+                        if let stream { clean = try await stream.enhance(mic: piece.microphone, reference: piece.playback) }
+                    } else if let resting = stream {
+                        // It still holds the last moments.
+                        stream = nil
+                        clean = try await resting.flush() + piece.microphone
+                    }
+                } catch {
+                    // Whatever the model held is lost, so the gate has to start over too.
+                    stream = nil
+                    gate = ResidueGate()
                 }
-                if let buffer = Self.buffer(clean) { onBuffer(SourceAudio(pcm: buffer)) }
+                if let buffer = Self.buffer(gate.filter(clean, original: piece.microphone)) { onBuffer(SourceAudio(pcm: buffer)) }
             }
         }
         // Without it there is nothing to subtract, but the microphone still works.
@@ -96,22 +103,7 @@ public final class EchoFreeMicrophone: AudioSource, @unchecked Sendable {
     private func add(_ audio: SourceAudio, toPlayback: Bool) {
         let buffer = toPlayback ? playbackConditioner.convert(audio.pcm) : microphoneConditioner.convert(audio.pcm)
         guard let samples = buffer?.samples else { return }
-        if toPlayback {
-            lastPlayed = SourceAudio.now
-            played.append(samples, at: Int((audio.time - Self.lead) * Self.sampleRate))
-        } else {
-            heard.append(samples, at: Int(audio.time * Self.sampleRate))
-        }
-        pair()
-    }
-
-    /// Sends on the microphone sound whose counterpart has arrived, or will not arrive anymore.
-    private func pair() {
-        let wait = SourceAudio.now - lastPlayed < 0.5 ? Self.waitWhilePlaying : Self.waitWhileSilent
-        let end = min(heard.end, max(played.end, heard.end - Int(wait * Self.sampleRate)))
-        guard end > heard.start else { return }
-        let start = heard.start
-        output?.yield((heard.take(from: start, to: end), played.take(from: start, to: end)))
+        if let piece = pairing.add(samples, toPlayback: toPlayback, at: audio.time, now: SourceAudio.now) { output?.yield(piece) }
     }
 
     private static func buffer(_ samples: [Float]) -> AVAudioPCMBuffer? {

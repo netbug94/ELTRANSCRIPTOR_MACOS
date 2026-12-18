@@ -28,6 +28,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var speakers: SpeakerTracker?
 
     private let microphone = MicrophoneSession()
+    private lazy var autoSave = AutoSave(conversation: { [unowned self] in (transcript, microphone.transcript) })
 
     private lazy var translation = LiveTranslation(currentLiveText: { [weak self] in self?.transcript.liveText ?? "" },
                                                    onLine: { [weak self] in
@@ -45,12 +46,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         window = TranscriptWindow(onClear: { [weak self] in self?.clear() },
-                                  onClearMicrophone: { [microphone] in microphone.clear() },
+                                  onClearMicrophone: { [weak self] in self?.clearMicrophone() },
                                   onToggleMicrophone: { [weak self] in self?.toggleMicrophone() },
+                                  onToggleAutoSave: { [weak self] in self?.toggleAutoSave() },
                                   conversation: { [weak self] in self?.conversation ?? "" })
         microphone.onChange = { [weak self] in self?.renderMicrophone() }
         microphone.onStatus = { [weak self] in self?.show($0) }
         microphone.isEcho = { [weak self] text in self.map { Conversation.isEcho(text, of: $0.transcript) } ?? false }
+        autoSave.onResult = { [weak self] in self?.showSaved($0) }
+        autoSave.isOn = Settings.autoSave
+        window.setAutoSave(Settings.autoSave)
         window.microphone.fillLanguageMenu = { [weak self] in self?.addMicrophoneLanguages(to: $0) }
         window.original.fillLanguageMenu = { [weak self] in self?.addSpokenLanguages(to: $0) }
         window.translation.fillLanguageMenu = { [weak self] in self?.addTargets(to: $0) }
@@ -81,6 +86,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             restart()
             restartMicrophone()
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        transcript.flush()
+        microphone.flush()
+        autoSave.finish()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -129,10 +140,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let pipeline = TranscriptionPipeline(source: ProcessTapSource(target: target),
                                              recognizer: SpeechRecognizer(language: language),
                                              speakers: speakerTracker())
-        pipeline.onLevel = { [weak self] peak in
-            guard peak > 0 else { return }
-            DispatchQueue.main.async { self?.heardSound = true }
-        }
+        pipeline.onSound = { [weak self] in DispatchQueue.main.async { self?.heardSound = true } }
         return pipeline
     }
 
@@ -256,6 +264,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func renderMicrophone() {
+        autoSave.changed()
         window.microphone.show(title: "\(Conversation.microphoneName): \(languageName(Settings.microphoneLanguage))",
                                finished: microphone.transcript.paragraphs(.original), live: microphone.transcript.liveText)
     }
@@ -271,6 +280,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Display
 
     private func render() {
+        autoSave.changed()
         let live = transcript.liveText
         window.original.show(title: "Audio: \(languageName(Settings.language))",
                              finished: transcript.paragraphs(.original), live: live)
@@ -301,6 +311,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.add("Microphone", on: Settings.microphone) { [self] in toggleMicrophone() }
         menu.add("Identify Speakers", on: Settings.speakers) { [self] in toggleSpeakers() }
+        menu.add("Auto-Save", on: Settings.autoSave) { [self] in toggleAutoSave() }
 
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit El Transcriptor", action: #selector(NSApplication.terminate), keyEquivalent: "q")
@@ -339,10 +350,39 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func clear() {
+        transcript.flush()
+        autoSave.startNewFile()
         transcript.clear()
         speakers?.reset()
         translation.clearLive()
         render()
+    }
+
+    private func clearMicrophone() {
+        microphone.flush()
+        autoSave.startNewFile()
+        microphone.clear()
+    }
+
+    private func toggleAutoSave() {
+        Settings.autoSave.toggle()
+        autoSave.isOn = Settings.autoSave
+        window.setAutoSave(Settings.autoSave)
+        window.notices.hide(.notSaved)
+        if Settings.autoSave {
+            window.notices.show(.autoSave, "Auto-Save is on", detail: "Conversations are saved in the folder El Transcriptor on your Desktop.", for: 5)
+        } else {
+            window.notices.show(.autoSave, "Auto-Save is off", for: 2)
+        }
+    }
+
+    private func showSaved(_ error: Error?) {
+        if let error {
+            window.notices.hide(.autoSave)
+            window.notices.show(.notSaved, "Can't save the conversation", detail: error.localizedDescription, settings: .files)
+        } else {
+            window.notices.hide(.notSaved)
+        }
     }
 
     private func toggleSpeakers() {

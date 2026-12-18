@@ -36,6 +36,9 @@ final class MicrophoneSession {
         })
     }
 
+    /// Closes the unfinished sentence, before the text is saved for the last time.
+    func flush() { transcript.flush() }
+
     func clear() {
         transcript.clear()
         onChange()

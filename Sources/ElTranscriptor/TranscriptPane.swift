@@ -14,6 +14,8 @@ final class TranscriptPane: NSView {
     private var footer = NSStackView()
     private var finished: [Transcript.Paragraph] = []
     private var live = ""
+    /// Where every finished paragraph ends in the box.
+    private var ends: [Int] = []
     /// One per person, in order; the voice model knows at most eight.
     private static let personColors: [NSColor] = [
         .systemBlue, .systemOrange, .systemGreen, .systemPink, .systemPurple, .systemTeal, .systemBrown, .systemRed,
@@ -122,44 +124,46 @@ final class TranscriptPane: NSView {
     func show(title newTitle: String, finished: [Transcript.Paragraph], live: String) {
         if title.title != newTitle { title.title = newTitle }
         guard finished != self.finished || live != self.live, let storage = textView.textStorage else { return }
+        // Replace only what changed: a selection higher up survives, and a long meeting costs no more than a short one.
+        let same = zip(finished, self.finished).prefix { $0 == $1 }.count
+        ends.removeSubrange(same...)
+        let start = ends.last ?? 0
+        let text = NSMutableAttributedString()
+        for paragraph in finished[same...] {
+            text.append(Self.styled(paragraph, first: start + text.length == 0))
+            ends.append(start + text.length)
+        }
+        if !live.isEmpty { text.append(Self.styled(live: live, first: finished.isEmpty)) }
         self.finished = finished
         self.live = live
 
-        let text = Self.styled(finished, live: live)
-        // Replace only what changed so a selection higher up survives.
-        let old = storage.string as NSString
-        let new = text.string as NSString
-        var same = old.commonPrefix(with: text.string, options: .literal).utf16.count
-        same = min(same, old.length, new.length)
-        // Re-style the last lines too: dimmed text turns solid without its characters changing.
-        same = new.paragraphRange(for: NSRange(location: max(0, same - 1), length: 0)).location
         let selection = textView.selectedRange()
         pinning = true  // our own edit is not the user scrolling
-        storage.replaceCharacters(in: NSRange(location: same, length: old.length - same),
-                                  with: text.attributedSubstring(from: NSRange(location: same, length: new.length - same)))
-        if NSMaxRange(selection) <= new.length { textView.setSelectedRange(selection) }
+        storage.replaceCharacters(in: NSRange(location: start, length: storage.length - start), with: text)
+        if NSMaxRange(selection) <= storage.length { textView.setSelectedRange(selection) }
         pinning = false
 
         if following { backToLive() }
     }
 
-    private static func styled(_ finished: [Transcript.Paragraph], live: String) -> NSAttributedString {
+    /// A finished paragraph; all but the first begin on a new line.
+    private static func styled(_ paragraph: Transcript.Paragraph, first: Bool) -> NSAttributedString {
         let body: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 16), .foregroundColor: NSColor.labelColor]
-        var dim = body
-        dim[.foregroundColor] = NSColor.secondaryLabelColor
-        let text = NSMutableAttributedString()
-        for paragraph in finished {
-            if text.length > 0 { text.append(NSAttributedString(string: "\n", attributes: body)) }
-            if !paragraph.mark.isEmpty {
-                text.append(NSAttributedString(string: paragraph.mark, attributes: [
-                    .font: NSFont.boldSystemFont(ofSize: 16),
-                    .foregroundColor: paragraph.person.map { personColors[($0 - 1) % personColors.count] } ?? NSColor.labelColor,
-                ]))
-            }
-            text.append(NSAttributedString(string: paragraph.text, attributes: body))
+        let text = NSMutableAttributedString(string: first ? "" : "\n", attributes: body)
+        if !paragraph.mark.isEmpty {
+            text.append(NSAttributedString(string: paragraph.mark, attributes: [
+                .font: NSFont.boldSystemFont(ofSize: 16),
+                .foregroundColor: paragraph.person.map { personColors[($0 - 1) % personColors.count] } ?? NSColor.labelColor,
+            ]))
         }
-        if !live.isEmpty { text.append(NSAttributedString(string: (finished.isEmpty ? "" : "\n") + live, attributes: dim)) }
+        text.append(NSAttributedString(string: paragraph.text, attributes: body))
         return text
+    }
+
+    private static func styled(live: String, first: Bool) -> NSAttributedString {
+        NSAttributedString(string: (first ? "" : "\n") + live, attributes: [
+            .font: NSFont.systemFont(ofSize: 16), .foregroundColor: NSColor.secondaryLabelColor,
+        ])
     }
 
     @objc private func openLanguageMenu() {

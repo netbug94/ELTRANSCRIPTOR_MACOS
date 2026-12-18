@@ -19,15 +19,20 @@ final class TranscriptWindow: NSObject {
     /// In the title bar, so it does not look like the name of a box. Gone while the microphone has its box,
     /// which has its own button to turn it off.
     private let addMicrophoneButton = NSButton(title: "Add Mic", target: nil, action: nil)
+    /// In the title bar because it saves every box. Has a green check while it is on.
+    private let autoSaveButton = NSButton(title: "Auto-Save", target: nil, action: nil)
     private let onToggleMicrophone: () -> Void
+    private let onToggleAutoSave: () -> Void
     /// About the app as a whole, or about a box that is not shown.
     let notices = Notices(frame: .zero)
     var clipboard = NSPasteboard.general
     private let conversation: () -> String
 
     init(onClear: @escaping () -> Void, onClearMicrophone: @escaping () -> Void,
-         onToggleMicrophone: @escaping () -> Void, conversation: @escaping () -> String) {
+         onToggleMicrophone: @escaping () -> Void, onToggleAutoSave: @escaping () -> Void,
+         conversation: @escaping () -> String) {
         self.onToggleMicrophone = onToggleMicrophone
+        self.onToggleAutoSave = onToggleAutoSave
         self.conversation = conversation
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 550),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -47,7 +52,8 @@ final class TranscriptWindow: NSObject {
 
         addClearButtons(onClear: onClear, onClearMicrophone: onClearMicrophone)
         fillMicrophoneRow()
-        addTranslateAndMicrophoneButtons()
+        addTranslateButton()
+        addMicrophoneAndAutoSaveButtons()
 
         // A stack view, so hidden notices take no room.
         let content = NSStackView(views: [notices, rows])
@@ -112,21 +118,31 @@ final class TranscriptWindow: NSObject {
         ])
     }
 
-    private func addTranslateAndMicrophoneButtons() {
+    private func addTranslateButton() {
         translateButton.image = NSImage(systemSymbolName: "translate", accessibilityDescription: nil)
         translateButton.toolTip = "Pick a language to translate to"
         translateButton.action = #selector(openTranslateMenu)
         translateButton.target = self
         translateButton.imagePosition = .imageLeading
         original.addToTopRight(translateButton)
+    }
 
+    private func addMicrophoneAndAutoSaveButtons() {
         addMicrophoneButton.target = self
         addMicrophoneButton.action = #selector(toggleMicrophone)
         addMicrophoneButton.image = NSImage(systemSymbolName: "mic", accessibilityDescription: nil)
-        addMicrophoneButton.imagePosition = .imageLeading
-        addMicrophoneButton.controlSize = .small
         addMicrophoneButton.toolTip = "Transcribe what you say too, in its own box"
-        let bar = NSStackView(views: [addMicrophoneButton])
+        autoSaveButton.target = self
+        autoSaveButton.action = #selector(toggleAutoSave)
+        for button in [addMicrophoneButton, autoSaveButton] {
+            button.imagePosition = .imageLeading
+            button.controlSize = .small
+        }
+        setAutoSave(false)
+        // The spacer keeps Auto-Save at the right end when Add Mic is gone.
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let bar = NSStackView(views: [spacer, addMicrophoneButton, autoSaveButton])
         bar.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 8)
         bar.frame.size = bar.fittingSize
         let accessory = NSTitlebarAccessoryViewController()
@@ -152,6 +168,18 @@ final class TranscriptWindow: NSObject {
     }
 
     @objc private func toggleMicrophone() { onToggleMicrophone() }
+    @objc private func toggleAutoSave() { onToggleAutoSave() }
+
+    func setAutoSave(_ on: Bool) {
+        // A colored button would turn gray whenever another app is in front; a colored icon does not.
+        autoSaveButton.image = on
+            ? NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(paletteColors: [.white, .systemGreen]))
+            : NSImage(systemSymbolName: "square.and.arrow.down", accessibilityDescription: nil)
+        autoSaveButton.toolTip = on ? "Saving to the folder El Transcriptor on your Desktop. Click to stop."
+            : "Keep a file of the conversation on your Desktop"
+        autoSaveButton.setAccessibilityValue(on ? "on" : "off")
+    }
 
     func setTwoBoxes(_ two: Bool) {
         translateButton.isHidden = two

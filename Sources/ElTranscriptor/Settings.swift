@@ -34,6 +34,12 @@ enum Settings {
         set { defaults.set(newValue, forKey: "speakers") }
     }
 
+    /// Keep a file of every conversation on the Desktop.
+    static var autoSave: Bool {
+        get { defaults.bool(forKey: "autoSave") }
+        set { defaults.set(newValue, forKey: "autoSave") }
+    }
+
     /// Bundle ID of the one app to listen to; nil means all audio.
     static var sourceApp: String? {
         get { defaults.string(forKey: "sourceApp") }
