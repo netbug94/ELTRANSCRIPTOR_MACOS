@@ -1,19 +1,20 @@
 import AVFAudio
-import CoreML
 import FluidAudio
 import Foundation
 
 /// Tells voices apart on this Mac. It outlives the pipelines, so a voice keeps its number through
-/// a pause or a change of headphones. The only file that knows about the voice model.
+/// a pause or a change of headphones. Only this file knows about the voice model.
 public final class SpeakerTracker: @unchecked Sendable {
     private static let config = Nemotron3Config.low
-    private static let sampleRate = 16_000.0
+    private static let sampleRate = AVAudioFormat.mono16k.sampleRate
     private static let samplesPerFrame = 160
     /// Audio kept while the model is still loading.
     private static let maxBacklog = 60 * 16_000
 
     private let queue = DispatchQueue(label: "ElTranscriptor.speakers", qos: .userInitiated)
     private var diarizer: Nemotron3Diarizer?
+    /// The model could not be loaded, so there is no point in waiting for it.
+    private var unavailable = false
     private var activity = SpeakerActivity()
     private var conditioner: AudioConditioner?
     private var backlog: [Float] = []
@@ -26,8 +27,17 @@ public final class SpeakerTracker: @unchecked Sendable {
 
     /// Loads the voice model, downloading it the first time (about 200 MB).
     public func prepare(downloading: @escaping @Sendable (Double) -> Void) async throws {
-        let models = try await Nemotron3Models.loadFromHuggingFace(
-            config: Self.config, computeUnits: .cpuAndNeuralEngine) { downloading($0.fractionCompleted) }
+        let models: Nemotron3Models
+        do {
+            models = try await Nemotron3Models.loadFromHuggingFace(
+                config: Self.config, computeUnits: .cpuAndNeuralEngine) { downloading($0.fractionCompleted) }
+        } catch {
+            queue.sync {
+                unavailable = true
+                backlog = []
+            }
+            throw error
+        }
         nonisolated(unsafe) let diarizer = Nemotron3Diarizer(config: Self.config, models: models)
         queue.async { [self] in
             self.diarizer = diarizer
@@ -52,15 +62,14 @@ public final class SpeakerTracker: @unchecked Sendable {
     /// A pipeline starts: its time 0 is now.
     func beginRun() {
         queue.sync {
-            conditioner = AudioFormatCache.mono16k.map { AudioConditioner(output: $0) }
+            conditioner = AudioConditioner(output: .mono16k)
             runStart = received
         }
     }
 
     func append(_ audio: SourceAudio) {
         queue.async { [self] in
-            guard let buffer = conditioner?.convert(audio.pcm), let data = buffer.floatChannelData else { return }
-            let samples = Array(UnsafeBufferPointer(start: data[0], count: Int(buffer.frameLength)))
+            guard let samples = conditioner?.convert(audio.pcm)?.samples else { return }
             received += samples.count
             feed(samples)
         }
@@ -71,7 +80,8 @@ public final class SpeakerTracker: @unchecked Sendable {
         await withCheckedContinuation { done in
             queue.async { [self] in
                 if diarizer != nil {
-                    let silence = [Float](repeating: 0, count: Int((Self.config.latencySeconds + Self.config.chunkSeconds) * Self.sampleRate))
+                    let seconds = Self.config.latencySeconds + Self.config.chunkSeconds
+                    let silence = [Float](repeating: 0, count: Int(seconds * Self.sampleRate))
                     received += silence.count
                     feed(silence)
                 }
@@ -85,7 +95,7 @@ public final class SpeakerTracker: @unchecked Sendable {
         queue.sync {
             let offset = Double(runStart) / Self.sampleRate
             let end = (words.last?.end ?? 0) + offset
-            guard force || Double(activity.endFrame) / SpeakerActivity.framesPerSecond >= end else { return nil }
+            guard force || unavailable || Double(activity.endFrame) / SpeakerActivity.framesPerSecond >= end else { return nil }
             let pieces = SpeakerAttribution.pieces(of: words, previous: lastSpeaker) {
                 activity.scores(from: $0 + offset, to: $1 + offset)
             }
@@ -96,6 +106,7 @@ public final class SpeakerTracker: @unchecked Sendable {
 
     private func feed(_ samples: [Float]) {
         guard let diarizer else {
+            if unavailable { return }
             backlog += samples
             if backlog.count > 2 * Self.maxBacklog { backlog.removeFirst(backlog.count - Self.maxBacklog) }
             return
@@ -108,11 +119,5 @@ public final class SpeakerTracker: @unchecked Sendable {
             diarizer.reset()
             activity.skip(to: received / Self.samplesPerFrame)
         }
-    }
-}
-
-private enum AudioFormatCache {
-    static var mono16k: AVAudioFormat? {
-        AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)
     }
 }

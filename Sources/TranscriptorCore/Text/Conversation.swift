@@ -25,7 +25,7 @@ public enum Conversation {
         return out.map { "\($0.who): \($0.text)" }.joined(separator: "\n")
     }
 
-    private static func name(_ person: Int?) -> String { person.map { "Person \($0)" } ?? "Others" }
+    private static func name(_ person: Int?) -> String { person.map(Transcript.name(ofPerson:)) ?? "Others" }
 
     /// Without headphones the microphone also hears the others from the loudspeakers. True when most of
     /// `text` was just said by them, judged by pairs of neighboring words.

@@ -27,31 +27,29 @@ func check(_ status: OSStatus, _ operation: @autoclosure () -> String) throws {
 
 /// Thin typed accessors over `AudioObjectGetPropertyData`.
 enum AudioObject {
-    static func address(_ selector: AudioObjectPropertySelector,
-                        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+    static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                                   mElement: kAudioObjectPropertyElementMain)
     }
 
     static func get<T: BitwiseCopyable>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
-                       scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
-                       initial: T) throws -> T {
-        var addr = address(selector, scope: scope)
+                                        initial: T) throws -> T {
+        var addr = address(selector)
         var value = initial
         var size = UInt32(MemoryLayout<T>.size)
         try check(AudioObjectGetPropertyData(object, &addr, 0, nil, &size, &value),
-                  "get \(fourCC(OSStatus(bitPattern: selector))) on \(object)")
+                  "get \(name(selector)) on \(object)")
         return value
     }
 
-    static func getArray<T: BitwiseCopyable>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
-                            of: T.Type, zero: T) throws -> [T] {
+    static func getIDs(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) throws -> [AudioObjectID] {
         var addr = address(selector)
         var size: UInt32 = 0
-        try check(AudioObjectGetPropertyDataSize(object, &addr, 0, nil, &size), "size of \(selector)")
-        let count = Int(size) / MemoryLayout<T>.stride
+        try check(AudioObjectGetPropertyDataSize(object, &addr, 0, nil, &size), "size of \(name(selector))")
+        let count = Int(size) / MemoryLayout<AudioObjectID>.stride
         guard count > 0 else { return [] }
-        var values = [T](repeating: zero, count: count)
-        try check(AudioObjectGetPropertyData(object, &addr, 0, nil, &size, &values), "get array \(selector)")
+        var values = [AudioObjectID](repeating: kAudioObjectUnknown, count: count)
+        try check(AudioObjectGetPropertyData(object, &addr, 0, nil, &size, &values), "get list \(name(selector))")
         return values
     }
 
@@ -59,9 +57,11 @@ enum AudioObject {
         var addr = address(selector)
         var size = UInt32(MemoryLayout<CFString?>.size)
         var value: Unmanaged<CFString>?
-        try check(AudioObjectGetPropertyData(object, &addr, 0, nil, &size, &value), "get string \(selector)")
+        try check(AudioObjectGetPropertyData(object, &addr, 0, nil, &size, &value), "get string \(name(selector))")
         return value?.takeRetainedValue() as String?
     }
+
+    private static func name(_ selector: AudioObjectPropertySelector) -> String { fourCC(OSStatus(bitPattern: selector)) }
 
     /// Tell the HAL to deliver its notifications on its own thread instead of the main run loop.
     /// Without this, starting a device from a process whose main thread is not spinning a

@@ -1,14 +1,8 @@
 import Foundation
 import Translation
 
-/// Text translation between two fixed languages. Implementations: `AppleTranslator`.
-public protocol Translator: Sendable {
-    var name: String { get }
-    func translate(_ text: String) async throws -> String
-}
-
 /// A language the app can translate into (or from).
-public struct TranslationLanguage: Sendable, Hashable, Identifiable {
+public struct TranslationLanguage: Sendable, Hashable {
     /// Minimal identifier: "en", "ja", "zh-Hans", "zh-Hant", "pt-BR"…
     public let id: String
     public var language: Locale.Language { Locale.Language(identifier: id) }
@@ -26,25 +20,23 @@ public struct TranslationLanguage: Sendable, Hashable, Identifiable {
             let script = lang.script?.identifier ?? Locale.Language(identifier: lang.maximalIdentifier).script?.identifier
             let region = lang.region?.identifier
             let traditional = script == "Hant" || region == "TW" || region == "HK" || region == "MO"
-            id = traditional && code == "zh" ? "zh-Hant" : (code == "yue" ? "zh-Hant" : "zh-Hans")
+            id = traditional || code == "yue" ? "zh-Hant" : "zh-Hans"
         default:
             id = code
         }
     }
-
-    public func isSameLanguage(as other: TranslationLanguage) -> Bool { id == other.id }
 }
 
-/// Apple's on-device Translation framework (macOS 26.4 low-latency strategy).
+/// Translates between two fixed languages with Apple's on-device Translation framework (macOS 26.4
+/// low-latency strategy).
 ///
 /// Models are downloaded once by macOS (the app must ask through the system's own dialog;
 /// see `TranslationModelInstaller` in the app target). After that everything is offline.
-public actor AppleTranslator: Translator {
+public actor AppleTranslator {
     public enum Status: Sendable { case installed, needsDownload, unsupported }
 
     public nonisolated let source: TranslationLanguage
     public nonisolated let target: TranslationLanguage
-    public nonisolated var name: String { "Apple Translation \(source.id)→\(target.id)" }
 
     private nonisolated(unsafe) let session: TranslationSession
     /// Requests run one at a time, in order.

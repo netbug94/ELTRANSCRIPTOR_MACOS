@@ -31,11 +31,10 @@ public final class MicrophoneSource: AudioSource, @unchecked Sendable {
         let format = input.outputFormat(forBus: 0)
         // Installing a tap without a working microphone would crash.
         guard format.sampleRate > 0, format.channelCount > 0 else {
-            throw RecognizerError(message: "No microphone was found.")
+            throw TranscriptionError(message: "No microphone was found.")
         }
         input.installTap(onBus: 0, bufferSize: 2048, format: format) { @Sendable pcm, time in
-            onBuffer(SourceAudio(pcm: pcm, time: time.isHostTimeValid
-                ? AVAudioTime.seconds(forHostTime: time.hostTime) : SourceAudio.now))
+            onBuffer(SourceAudio(pcm: pcm, hostTime: time.isHostTimeValid ? time.hostTime : nil))
         }
         engine.prepare()
         do {
@@ -48,21 +47,18 @@ public final class MicrophoneSource: AudioSource, @unchecked Sendable {
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
                                                           object: engine, queue: nil) { [weak self, queue] _ in
             // The engine must not be torn down from inside its own notification.
-            queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.restart(onBuffer, attemptsLeft: 10) }
+            queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.restart(onBuffer) }
         }
     }
 
-    private func restart(_ onBuffer: @escaping @Sendable (SourceAudio) -> Void, attemptsLeft: Int) {
+    private func restart(_ onBuffer: @escaping @Sendable (SourceAudio) -> Void) {
         guard !stopped else { return }
         end()
         do {
             try begin(onBuffer)
         } catch {
-            // A headset can take a few seconds to become usable.
-            guard attemptsLeft > 0 else { return }
-            queue.asyncAfter(deadline: .now() + 1) { [weak self] in
-                self?.restart(onBuffer, attemptsLeft: attemptsLeft - 1)
-            }
+            // A headset can take a few seconds to become usable, and an unplugged microphone may come back.
+            queue.asyncAfter(deadline: .now() + 2) { [weak self] in self?.restart(onBuffer) }
         }
     }
 

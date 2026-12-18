@@ -8,9 +8,9 @@ public struct Transcript: Sendable {
         public let text: String
         public var translation: String?
         /// 1, 2, 3… in the order people were first heard; nil when not known.
-        public var person: Int?
+        public let person: Int?
         /// When it was said.
-        public var date: Date
+        public let date: Date
     }
 
     public private(set) var lines: [Line] = []
@@ -19,12 +19,12 @@ public struct Transcript: Sendable {
     private var nextID = 0
     /// The person saying the unfinished sentence.
     private var person: Int?
+    /// When the unfinished sentence began.
     private var pendingSince: Date?
     /// Voices in the order they were first heard.
     private var voices: [Int] = []
     /// A long speech is broken into paragraphs of about this size.
     private static let paragraphLength = 600
-
     /// Everything is said by this one source ("Mic input") rather than by numbered people.
     private let source: String?
 
@@ -89,13 +89,7 @@ public struct Transcript: Sendable {
         public let source: String?
         public fileprivate(set) var text: String
         /// "Person 1: ", "Mic input: " or nothing.
-        public var mark: String { (source ?? person.map { "Person \($0)" }).map { $0 + ": " } ?? "" }
-
-        public init(person: Int?, source: String? = nil, text: String) {
-            self.person = person
-            self.source = source
-            self.text = text
-        }
+        public var mark: String { (source ?? person.map(Transcript.name(ofPerson:))).map { $0 + ": " } ?? "" }
     }
 
     /// Finished text for reading.
@@ -103,7 +97,8 @@ public struct Transcript: Sendable {
         var out: [Paragraph] = []
         for line in lines {
             guard let text = side == .original ? line.text : line.translation else { continue }
-            if let last = out.last, source != nil || (last.person != nil && last.person == line.person), last.text.count < Self.paragraphLength {
+            if let last = out.last, last.text.count < Self.paragraphLength,
+               source != nil || (last.person != nil && last.person == line.person) {
                 out[out.count - 1].text = TranscriptAssembler.join([last.text, text])
             } else {
                 out.append(Paragraph(person: line.person, source: source, text: text))
@@ -116,6 +111,8 @@ public struct Transcript: Sendable {
     public static func text(_ paragraphs: [Paragraph]) -> String {
         paragraphs.map { $0.mark + $0.text }.joined(separator: "\n")
     }
+
+    static func name(ofPerson number: Int) -> String { "Person \(number)" }
 
     private mutating func number(of voice: Int) -> Int {
         if let i = voices.firstIndex(of: voice) { return i + 1 }

@@ -1,15 +1,13 @@
 import AppKit
 import AVFAudio
 import CoreAudio
-import Foundation
 
 /// Captures app or system audio with a Core Audio process tap. Needs only the
 /// "System Audio Recording" permission.
 ///
-/// The private aggregate device contains **only the tap**. Putting the output device in it too
-/// adds that device's own input
-/// streams, so with a headset the first buffer can be the headset's microphone (silent without
-/// microphone permission) instead of the tap.
+/// The private aggregate device contains **only the tap**. Putting the output device in it too adds
+/// that device's own input streams, so with a headset the first buffer can be the headset's microphone
+/// (silent without microphone permission) instead of the tap.
 public final class ProcessTapSource: AudioSource, @unchecked Sendable {
     public enum Target: Sendable {
         /// Everything the Mac plays, except this app.
@@ -126,8 +124,7 @@ public final class ProcessTapSource: AudioSource, @unchecked Sendable {
                 memcpy(destination, data, Int(source.mDataByteSize))
             }
             let time = inputTime.pointee
-            onBuffer(SourceAudio(pcm: pcm, time: time.mFlags.contains(.hostTimeValid)
-                ? AVAudioTime.seconds(forHostTime: time.mHostTime) : SourceAudio.now))
+            onBuffer(SourceAudio(pcm: pcm, hostTime: time.mFlags.contains(.hostTimeValid) ? time.mHostTime : nil))
         }
         var proc: AudioDeviceIOProcID?
         try check(AudioDeviceCreateIOProcIDWithBlock(&proc, aggregateID, queue, block), "AudioDeviceCreateIOProcIDWithBlock")
