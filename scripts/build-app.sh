@@ -12,6 +12,9 @@ touch build/.metadata_never_index
 cp "$(swift build -c release --disable-keychain --show-bin-path)/ElTranscriptor" "$APP/Contents/MacOS/"
 cp Resources/Info.plist "$APP/Contents/"
 cp Resources/AppIcon.icns LICENSE.md "$APP/Contents/Resources/"
-cp .build/checkouts/FluidAudio/LICENSE "$APP/Contents/Resources/FluidAudio-LICENSE.txt"
+FLUID=.build/checkouts/FluidAudio
+cp $FLUID/LICENSE "$APP/Contents/Resources/FluidAudio-LICENSE.txt"
+# Parts of FluidAudio that end up in the app.
+cp $FLUID/ThirdPartyLicenses/{fastcluster,vbx}-LICENSE.md "$APP/Contents/Resources/"
 codesign --force --sign - --identifier app.eltranscriptor.ElTranscriptor --options runtime \
   --entitlements Resources/ElTranscriptor.entitlements "$APP"

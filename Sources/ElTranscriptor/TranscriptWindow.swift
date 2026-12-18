@@ -20,11 +20,15 @@ final class TranscriptWindow: NSObject {
     /// which has its own button to turn it off.
     private let addMicrophoneButton = NSButton(title: "Add Mic", target: nil, action: nil)
     private let onToggleMicrophone: () -> Void
+    /// About the app as a whole, or about a box that is not shown.
     let notices = Notices(frame: .zero)
+    var clipboard = NSPasteboard.general
+    private let conversation: () -> String
 
     init(onClear: @escaping () -> Void, onClearMicrophone: @escaping () -> Void,
-         onToggleMicrophone: @escaping () -> Void, onCopyConversation: @escaping () -> Void) {
+         onToggleMicrophone: @escaping () -> Void, conversation: @escaping () -> String) {
         self.onToggleMicrophone = onToggleMicrophone
+        self.conversation = conversation
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 550),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
@@ -41,51 +45,9 @@ final class TranscriptWindow: NSObject {
         rows.dividerStyle = .thin
         rows.addArrangedSubview(split)
 
-        // Clear sits at the far left of the bottom row, Copy at the far right. Nothing else
-        // goes down there: messages are notices at the top.
-        for (pane, what, clear) in [(original, "the transcript", onClear), (microphone, "what you said", onClearMicrophone)] {
-            pane.addToBottomLeft(ClearButton(onFirstClick: { [notices] in
-                notices.show(.confirmClear, "Click Clear again to erase \(what)", for: ClearButton.window)
-            }, onClear: { [notices] in
-                notices.hide(.confirmClear)
-                clear()
-            }))
-        }
-        // Loudspeaker + microphone: what the button below copies.
-        let plus = NSTextField(labelWithString: "+")
-        plus.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
-        let both = NSStackView(views: [Self.headingIcon("speaker.wave.2.fill"), plus, Self.headingIcon("mic.fill")])
-        both.spacing = 6
-        let conversationButton = ConversationButton { [notices] in
-            onCopyConversation()
-            notices.show(.copied, "Copied the whole conversation", for: 1.5)
-        }
-        let divider = NSBox()
-        divider.boxType = .separator
-        for view in [microphone, divider, both, conversationButton] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            microphoneRow.addSubview(view)
-        }
-        NSLayoutConstraint.activate([
-            microphone.topAnchor.constraint(equalTo: microphoneRow.topAnchor),
-            microphone.bottomAnchor.constraint(equalTo: microphoneRow.bottomAnchor),
-            microphone.leadingAnchor.constraint(equalTo: microphoneRow.leadingAnchor),
-            divider.leadingAnchor.constraint(equalTo: microphone.trailingAnchor),
-            divider.widthAnchor.constraint(equalToConstant: 1),
-            divider.topAnchor.constraint(equalTo: microphoneRow.topAnchor),
-            divider.bottomAnchor.constraint(equalTo: microphoneRow.bottomAnchor, constant: 6),
-            // Lined up with the box next to it: title with title, box with box.
-            conversationButton.leadingAnchor.constraint(equalTo: divider.trailingAnchor, constant: 8),
-            conversationButton.trailingAnchor.constraint(equalTo: microphoneRow.trailingAnchor, constant: -8),
-            conversationButton.widthAnchor.constraint(equalToConstant: 140),
-            conversationButton.topAnchor.constraint(equalTo: microphone.textBox.topAnchor),
-            conversationButton.bottomAnchor.constraint(equalTo: microphone.bottomAnchor, constant: -4),
-            both.leadingAnchor.constraint(equalTo: conversationButton.leadingAnchor),
-            both.centerYAnchor.constraint(equalTo: conversationButton.topAnchor, constant: -18),
-        ])
-        for pane in [original, translation, microphone] {
-            pane.onCopy = { [notices] in notices.show(.copied, "Copied", for: 1.5) }
-        }
+        addClearButtons(onClear: onClear, onClearMicrophone: onClearMicrophone)
+        fillMicrophoneRow()
+        addTranslateAndMicrophoneButtons()
 
         // A stack view, so hidden notices take no room.
         let content = NSStackView(views: [notices, rows])
@@ -102,7 +64,55 @@ final class TranscriptWindow: NSObject {
         window.setContentSize(NSSize(width: 460, height: 550))
         window.center()
         window.setFrameAutosaveName("main")
+    }
 
+    private func addClearButtons(onClear: @escaping () -> Void, onClearMicrophone: @escaping () -> Void) {
+        // Clear sits at the far left of the bottom row, Copy at the far right. Nothing else
+        // goes down there: messages are notices above the box.
+        for (pane, what, clear) in [(original, "the transcript", onClear),
+                                    (microphone, "what you said", onClearMicrophone)] {
+            pane.addToBottomLeft(ClearButton(onFirstClick: { [notices = pane.notices] in
+                notices.show(.confirmClear, "Click Clear again to erase \(what)", for: ClearButton.window)
+            }, onClear: { [notices = pane.notices] in
+                notices.hide(.confirmClear)
+                clear()
+            }))
+        }
+    }
+
+    private func fillMicrophoneRow() {
+        // Loudspeaker + microphone: what the button below copies.
+        let plus = NSTextField(labelWithString: "+")
+        plus.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
+        let both = NSStackView(views: [Self.headingIcon("speaker.wave.2.fill"), plus, Self.headingIcon("mic.fill")])
+        both.spacing = 6
+        let conversationButton = ConversationButton { [weak self] in self?.copyBoth() }
+        let divider = NSBox()
+        divider.boxType = .separator
+        for view in [microphone, divider, both, conversationButton] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            microphoneRow.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            microphone.topAnchor.constraint(equalTo: microphoneRow.topAnchor),
+            microphone.bottomAnchor.constraint(equalTo: microphoneRow.bottomAnchor),
+            microphone.leadingAnchor.constraint(equalTo: microphoneRow.leadingAnchor),
+            divider.leadingAnchor.constraint(equalTo: microphone.trailingAnchor),
+            divider.widthAnchor.constraint(equalToConstant: 1),
+            divider.topAnchor.constraint(equalTo: microphoneRow.topAnchor),
+            divider.bottomAnchor.constraint(equalTo: microphoneRow.bottomAnchor, constant: 6),
+            // Lined up with the box next to it, title with title and box with box, but not moved by its notices.
+            conversationButton.leadingAnchor.constraint(equalTo: divider.trailingAnchor, constant: 8),
+            conversationButton.trailingAnchor.constraint(equalTo: microphoneRow.trailingAnchor, constant: -8),
+            conversationButton.widthAnchor.constraint(equalToConstant: 140),
+            conversationButton.topAnchor.constraint(equalTo: microphoneRow.topAnchor, constant: 38),
+            conversationButton.bottomAnchor.constraint(equalTo: microphone.bottomAnchor, constant: -4),
+            both.leadingAnchor.constraint(equalTo: conversationButton.leadingAnchor),
+            both.centerYAnchor.constraint(equalTo: conversationButton.topAnchor, constant: -18),
+        ])
+    }
+
+    private func addTranslateAndMicrophoneButtons() {
         translateButton.image = NSImage(systemSymbolName: "translate", accessibilityDescription: nil)
         translateButton.toolTip = "Pick a language to translate to"
         translateButton.action = #selector(openTranslateMenu)
@@ -129,6 +139,12 @@ final class TranscriptWindow: NSObject {
         microphone.addToTopRight(offButton)
     }
 
+    func copyBoth() {
+        clipboard.copy(conversation())
+        original.showCopied()
+        microphone.showCopied()
+    }
+
     @objc private func openTranslateMenu() {
         let menu = NSMenu()
         translation.fillLanguageMenu(menu)
@@ -137,60 +153,51 @@ final class TranscriptWindow: NSObject {
 
     @objc private func toggleMicrophone() { onToggleMicrophone() }
 
+    func setTwoBoxes(_ two: Bool) {
+        translateButton.isHidden = two
+        set(translation, in: split, shown: two, savedAs: "windowIsWide") { [self] frame, screen in
+            frame.size.width = two ? min(frame.width * 2, screen.width) : max(frame.width / 2, window.minSize.width)
+            frame.origin.x = max(screen.minX, min(frame.origin.x, screen.maxX - frame.width))
+        } dividerPosition: { [split] in
+            (split.bounds.width - split.dividerThickness) / 2
+        }
+    }
+
     func setMicrophoneBox(_ on: Bool) {
         addMicrophoneButton.isHidden = on
-        let shown = microphoneRow.superview != nil
-        if on != shown {
-            if on { rows.addArrangedSubview(microphoneRow) } else { microphoneRow.removeFromSuperview() }
-        }
         window.minSize.height = on ? 400 : 240
-        grow(tall: on)
-        rows.adjustSubviews()
-        if on, !shown {
-            rows.layoutSubtreeIfNeeded()
-            rows.setPosition(rows.bounds.height - Self.microphoneHeight, ofDividerAt: 0)
+        set(microphoneRow, in: rows, shown: on, savedAs: "windowIsTall") { [self] frame, screen in
+            // The top edge stays where it is.
+            let top = frame.maxY
+            frame.size.height = on ? min(frame.height + Self.microphoneHeight, screen.height)
+                : max(frame.height - Self.microphoneHeight, window.minSize.height)
+            frame.origin.y = max(screen.minY, top - frame.height)
+        } dividerPosition: { [rows] in
+            rows.bounds.height - Self.microphoneHeight
         }
     }
 
-    /// Like `resize(wide:)`, for the height. The top edge stays where it is.
-    private func grow(tall: Bool) {
-        let key = "windowIsTall"
-        guard tall != UserDefaults.standard.bool(forKey: key) else { return }
-        UserDefaults.standard.set(tall, forKey: key)
-        guard !window.styleMask.contains(.fullScreen), let screen = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
-        var frame = window.frame
-        let height = tall ? min(frame.height + Self.microphoneHeight, screen.height)
-            : max(frame.height - Self.microphoneHeight, window.minSize.height)
-        frame.origin.y = max(screen.minY, frame.maxY - height)
-        frame.size.height = height
-        window.setFrame(frame, display: true, animate: true)
-    }
-
-    func setTwoBoxes(_ two: Bool) {
-        let shown = translation.superview != nil
-        translateButton.isHidden = two
-        if two != shown {
-            if two { split.addArrangedSubview(translation) } else { translation.removeFromSuperview() }
+    /// Adds or removes the second box of a split view and makes room for it. The saved window frame already has
+    /// that room or not, so `key` remembers which, to resize only once.
+    private func set(_ box: NSView, in split: NSSplitView, shown: Bool, savedAs key: String,
+                     resize: (_ frame: inout NSRect, _ screen: NSRect) -> Void, dividerPosition: () -> CGFloat) {
+        let wasShown = box.superview != nil
+        if shown, !wasShown { split.addArrangedSubview(box) }
+        if !shown, wasShown { box.removeFromSuperview() }
+        if shown != UserDefaults.standard.bool(forKey: key) {
+            UserDefaults.standard.set(shown, forKey: key)
+            // A full-screen window just splits the space it has.
+            if !window.styleMask.contains(.fullScreen), let screen = (window.screen ?? NSScreen.main)?.visibleFrame {
+                var frame = window.frame
+                resize(&frame, screen)
+                window.setFrame(frame, display: true, animate: true)
+            }
         }
-        resize(wide: two)
         split.adjustSubviews()
-        if two, !shown {
+        if shown, !wasShown {
             split.layoutSubtreeIfNeeded()
-            split.setPosition((split.bounds.width - split.dividerThickness) / 2, ofDividerAt: 0)
+            split.setPosition(dividerPosition(), ofDividerAt: 0)
         }
-    }
-
-    /// The saved window frame is already wide or narrow, so remember which, to resize only once.
-    private func resize(wide: Bool) {
-        let key = "windowIsWide"
-        guard wide != UserDefaults.standard.bool(forKey: key) else { return }
-        UserDefaults.standard.set(wide, forKey: key)
-        // A full-screen window just splits the space it has.
-        guard !window.styleMask.contains(.fullScreen), let screen = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
-        var frame = window.frame
-        frame.size.width = wide ? min(frame.width * 2, screen.width) : max(frame.width / 2, window.minSize.width)
-        frame.origin.x = max(screen.minX, min(frame.origin.x, screen.maxX - frame.width))
-        window.setFrame(frame, display: true, animate: true)
     }
 
     func show() {

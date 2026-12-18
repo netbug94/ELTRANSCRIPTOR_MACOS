@@ -5,15 +5,15 @@ import Foundation
 /// The recognizer keeps re-sending a volatile guess for the audio it has not committed yet,
 /// then sends a final result for that stretch and moves on. This keeps exactly one volatile
 /// tail and an append-only list of finalized segments. Pure value type; no audio needed.
-public struct TranscriptAssembler: Sendable {
-    public struct Segment: Sendable, Equatable {
-        public var text: String
-        public var start: Double
-        public var end: Double
-        public var words: [TimedWord] = []
+struct TranscriptAssembler {
+    struct Segment: Equatable {
+        var text: String
+        var start: Double
+        var end: Double
+        var words: [TimedWord] = []
     }
 
-    public enum Change: Sendable, Equatable {
+    enum Change: Equatable {
         /// Nothing visible changed (stale or empty result).
         case none
         /// The volatile tail was replaced.
@@ -22,18 +22,15 @@ public struct TranscriptAssembler: Sendable {
         case finalized(Segment)
     }
 
-    public private(set) var finalized: [Segment] = []
-    public private(set) var volatile: Segment?
+    private(set) var finalized: [Segment] = []
+    private(set) var volatile: Segment?
 
     private static let epsilon = 0.01
 
-    public init() {}
-
     /// End time of the last finalized audio.
-    public var finalizedEnd: Double { finalized.last?.end ?? 0 }
+    var finalizedEnd: Double { finalized.last?.end ?? 0 }
 
-    @discardableResult
-    public mutating func apply(_ r: ASRResult) -> Change {
+    mutating func apply(_ r: ASRResult) -> Change {
         // Music and sound effects make the recognizer emit stray punctuation (", , , ,").
         // Text without a single letter or digit is treated as silence.
         var text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -67,12 +64,10 @@ public struct TranscriptAssembler: Sendable {
         return .volatileUpdated
     }
 
-    /// All finalized text joined for reading.
-    public var finalizedText: String { Self.join(finalized.map(\.text)) }
-    public var volatileText: String { volatile?.text ?? "" }
+    var volatileText: String { volatile?.text ?? "" }
 
     /// Joins fragments with a space, except between CJK characters, which take none.
-    public static func join(_ parts: [String]) -> String {
+    static func join(_ parts: [String]) -> String {
         var out = ""
         for part in parts where !part.isEmpty {
             if let a = out.unicodeScalars.last, let b = part.unicodeScalars.first,
@@ -86,7 +81,7 @@ public struct TranscriptAssembler: Sendable {
     }
 
     /// Drop finalized segments older than `seconds` before the newest one, to bound memory.
-    public mutating func trim(keepingLast seconds: Double) {
+    mutating func trim(keepingLast seconds: Double) {
         let cutoff = finalizedEnd - seconds
         finalized.removeAll { $0.end < cutoff }
     }

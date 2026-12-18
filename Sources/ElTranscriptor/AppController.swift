@@ -1,6 +1,8 @@
 import AppKit
 import TranscriptorCore
 
+/// Connects the window and the menus to the two transcripts: the Mac's audio, which can be translated, and
+/// the microphone.
 @MainActor
 final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Offered at the top of the menus; every other language is under "More Languages".
@@ -13,9 +15,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var targets: [TranslationLanguage] = []
 
     private var transcript = Transcript()
-    private var pipeline: TranscriptionPipeline?
-    private var runTask: Task<Void, Never>?
-    private var generation = 0
+    private lazy var runner = PipelineRunner(onEvent: { [weak self] in self?.handle($0) }, onFailure: { [weak self] error in
+        guard let self else { return }
+        window.original.notices.show(.problem, listening ? "Transcription stopped" : "Could not start", detail: error.localizedDescription)
+        listening = false
+    })
     private var paused = false
     private var outputMonitor: AudioOutputMonitor?
     private var restartDebounce: Task<Void, Never>?
@@ -25,9 +29,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private let microphone = MicrophoneSession()
 
-    private var translator: AppleTranslator?
-    private var liveTranslation = ""
-    private var translatingLive = false
+    private lazy var translation = LiveTranslation(currentLiveText: { [weak self] in self?.transcript.liveText ?? "" },
+                                                   onLine: { [weak self] in
+        self?.transcript.setTranslation($0, for: $1)
+        self?.render()
+    }, onLive: { [weak self] in self?.render() })
     /// A language was just picked: say so if that leaves nothing to translate.
     private var languageJustPicked = false
 
@@ -41,18 +47,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         window = TranscriptWindow(onClear: { [weak self] in self?.clear() },
                                   onClearMicrophone: { [microphone] in microphone.clear() },
                                   onToggleMicrophone: { [weak self] in self?.toggleMicrophone() },
-                                  onCopyConversation: { [weak self] in self?.copyConversation() })
+                                  conversation: { [weak self] in self?.conversation ?? "" })
         microphone.onChange = { [weak self] in self?.renderMicrophone() }
         microphone.onStatus = { [weak self] in self?.show($0) }
         microphone.isEcho = { [weak self] text in self.map { Conversation.isEcho(text, of: $0.transcript) } ?? false }
-        window.microphone.fillLanguageMenu = { [weak self] in
-            self?.addSpokenLanguages(to: $0, current: Settings.microphoneLanguage, action: #selector(AppController.pickMicrophoneLanguage))
-        }
-        window.original.fillLanguageMenu = { [weak self] in
-            self?.addSpokenLanguages(to: $0, current: Settings.language, action: #selector(AppController.pickLanguage))
-        }
+        window.microphone.fillLanguageMenu = { [weak self] in self?.addMicrophoneLanguages(to: $0) }
+        window.original.fillLanguageMenu = { [weak self] in self?.addSpokenLanguages(to: $0) }
         window.translation.fillLanguageMenu = { [weak self] in self?.addTargets(to: $0) }
-        NSApp.mainMenu = makeMainMenu()
+        NSApp.mainMenu = .mainMenu(showWindow: { [weak self] in self?.window.show() })
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "captions.bubble", accessibilityDescription: "El Transcriptor")
         let menu = NSMenu()
@@ -63,6 +65,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                          reason: "Live transcription")
         outputMonitor = AudioOutputMonitor { [weak self] in
             Task { @MainActor in self?.restartSoon() }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            // Capture may not survive sleep.
+            MainActor.assumeIsolated { self?.restartSoon() }
         }
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkForSilence() }
@@ -97,36 +103,27 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Stop whatever is running and, unless paused, start again with the current settings.
     private func restart() {
-        generation += 1
-        let current = generation
-        let oldPipeline = pipeline
-        let oldTask = runTask
-        pipeline = nil
         listening = false
-        for kind in [Notices.Kind.problem, .silence, .state] { window.notices.hide(kind) }
-        runTask = Task {
-            await oldPipeline?.stop()
-            await oldTask?.value
-            if let line = transcript.flush() { translate(line) }
-            liveTranslation = ""
+        window.notices.hide(.state)
+        for kind in [Notices.Kind.problem, .silence, .state] { window.original.notices.hide(kind) }
+        runner.restart(stopped: { [self] in
+            if let line = transcript.flush() { translation.translate(line) }
+            translation.clearLive()
             render()
-            guard current == generation else { return }
-            if paused {
-                window.notices.show(.state, "Paused", detail: "Resume from the menu-bar icon.")
-            } else {
-                await run(current)
-            }
-        }
+        }, make: { [self] in await makePipeline() })
     }
 
-    private func run(_ current: Int) async {
-        guard let language = languages.first(where: { $0.id == Settings.language }) else {
-            window.notices.show(.problem, "Language not available",
-                                detail: "\(Settings.language) can't be used. Pick another one from the menu-bar icon.")
-            return
+    private func makePipeline() async -> TranscriptionPipeline? {
+        guard !paused else {
+            window.notices.show(.state, "Paused", detail: "Resume from the menu-bar icon.")
+            return nil
         }
-        await prepareTranslator(for: language)
-        guard current == generation else { return }
+        guard let language = languages.first(where: { $0.id == Settings.language }) else {
+            window.original.notices.show(.problem, "Language not available",
+                                         detail: "\(Settings.language) can't be used. Pick another one from the menu-bar icon.")
+            return nil
+        }
+        await prepareTranslation(from: TranslationLanguage(speechLocale: language.id))
 
         let target: ProcessTapSource.Target = Settings.sourceApp.map { .app(bundleID: $0) } ?? .systemWide
         let pipeline = TranscriptionPipeline(source: ProcessTapSource(target: target),
@@ -136,17 +133,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard peak > 0 else { return }
             DispatchQueue.main.async { self?.heardSound = true }
         }
-        self.pipeline = pipeline
-        do {
-            try await pipeline.run { [weak self] event in
-                DispatchQueue.main.async { self?.handle(event, generation: current) }
-            }
-        } catch {
-            if current == generation {
-                listening = false
-                window.notices.show(.problem, "Could not start", detail: error.localizedDescription)
-            }
-        }
+        return pipeline
     }
 
     /// The speaker tracker, if wanted. Its model loads in the background: text waits for nothing.
@@ -158,44 +145,39 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Task {
             do {
                 try await tracker.prepare { progress in
-                    DispatchQueue.main.async { [weak self] in
-                        guard self?.speakers === tracker, progress < 1 else { return }
-                        self?.window.notices.show(.voices, "Downloading the voice model… \(Int(progress * 100))%",
-                                                  detail: "Needed once, to tell people apart.")
+                    DispatchQueue.main.async { [self] in
+                        guard speakers === tracker, progress < 1 else { return }
+                        window.original.notices.show(.voices, "Downloading the voice model… \(Int(progress * 100))%",
+                                                     detail: "Needed once, to tell people apart.")
                     }
                 }
-                if speakers === tracker { window.notices.hide(.voices) }
+                if speakers === tracker { window.original.notices.hide(.voices) }
             } catch {
                 guard speakers === tracker else { return }
                 // Try again at the next start.
                 speakers = nil
-                window.notices.show(.voices, "Can't tell people apart right now", detail: error.localizedDescription, for: 10)
+                window.original.notices.show(.voices, "Can't tell people apart right now", detail: error.localizedDescription, for: 10)
             }
         }
         return tracker
     }
 
-    private func handle(_ event: TranscriptionPipeline.Event, generation current: Int) {
-        // The last words of a pipeline that is stopping still count; `restart` waits for them.
-        switch event {
-        case .partial, .final: break
-        default: guard current == generation else { return }
-        }
+    private func handle(_ event: TranscriptionPipeline.Event) {
         switch event {
         case let .downloading(progress):
-            window.notices.show(.state, "Downloading the speech model… \(Int(progress * 100))%")
+            window.original.notices.show(.state, "Downloading the speech model… \(Int(progress * 100))%")
         case .listening:
             listening = true
             listeningSince = Date()
             heardSound = false
-            window.notices.hide(.state)
+            window.original.notices.hide(.state)
         case let .partial(text):
             transcript.setLive(text)
-            translateLive()
+            translation.translateLive()
             render()
         case let .final(text, speaker, date):
-            for line in transcript.commit(text, speaker: speaker, at: date) { translate(line) }
-            liveTranslation = ""
+            for line in transcript.commit(text, speaker: speaker, at: date) { translation.translate(line) }
+            translation.clearLive()
             render()
         }
     }
@@ -204,70 +186,43 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard listening else { return }
         // Silence between sentences is normal; only never having heard anything is a problem.
         if !heardSound, Date().timeIntervalSince(listeningSince) > 8 {
-            window.notices.show(.silence, "Only silence so far",
-                                detail: "If something is playing, allow El Transcriptor under Screen & System Audio Recording.",
-                                settings: .systemAudio)
+            window.original.notices.show(.silence, "Only silence so far",
+                                         detail: "If something is playing, allow El Transcriptor under Screen & System Audio Recording.",
+                                         settings: .systemAudio)
         } else {
-            window.notices.hide(.silence)
+            window.original.notices.hide(.silence)
         }
     }
 
     // MARK: Translation
 
-    private func prepareTranslator(for language: SpeechRecognizer.Language) async {
-        let source = TranslationLanguage(speechLocale: language.id)
-        var wanted: AppleTranslator?
+    private func prepareTranslation(from source: TranslationLanguage) async {
         let explain = languageJustPicked
         languageJustPicked = false
         window.notices.hide(.translation)
-        // Same language on both sides means plain transcription: one box.
-        if let id = Settings.target {
-            let target = TranslationLanguage(id: id)
-            if source.isSameLanguage(as: target) {
+        var pair: (source: TranslationLanguage, target: TranslationLanguage)?
+        if let target = Settings.target.map(TranslationLanguage.init(id:)) {
+            // Same language on both sides means plain transcription: one box.
+            if source == target {
                 if explain {
                     window.notices.show(.translation, "Nothing to translate",
                                         detail: "Spoken Language and Translate To are both \(target.displayName). Set Spoken Language to what people are speaking.",
                                         for: 15)
                 }
             } else if await TranslationModelInstaller.ensureInstalled(source: source, target: target) {
-                wanted = AppleTranslator(source: source, target: target)
+                pair = (source, target)
             } else if explain {
                 window.notices.show(.translation, "Translation is not on",
                                     detail: "\(source.displayName) to \(target.displayName) is not available or not downloaded yet.",
                                     for: 15)
             }
         }
-        if wanted?.name != translator?.name {
+        if translation.use(pair) {
             transcript.removeTranslations()
-            translator = wanted
-            transcript.lines.forEach { translate($0) }
+            transcript.lines.forEach(translation.translate)
         }
-        window.setTwoBoxes(translator != nil)
+        window.setTwoBoxes(translation.isOn)
         render()
-    }
-
-    private func translate(_ line: Transcript.Line) {
-        guard let translator else { return }
-        Task {
-            guard let result = try? await translator.translate(line.text), translator === self.translator else { return }
-            transcript.setTranslation(result, for: line.id)
-            render()
-        }
-    }
-
-    /// Translate the unfinished sentence: one request at a time, latest text wins.
-    private func translateLive() {
-        let text = transcript.liveText
-        guard let translator, !translatingLive, !text.isEmpty else { return }
-        translatingLive = true
-        Task {
-            let result = try? await translator.translate(text)
-            translatingLive = false
-            guard translator === self.translator, !transcript.liveText.isEmpty else { return }
-            if let result { liveTranslation = result }
-            render()
-            if transcript.liveText != text { translateLive() }
-        }
     }
 
     // MARK: Microphone
@@ -275,6 +230,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func restartMicrophone() {
         window.setMicrophoneBox(Settings.microphone)
         window.notices.hide(.microphone)
+        for kind in [Notices.Kind.problem, .state] { window.microphone.notices.hide(kind) }
         renderMicrophone()
         let on = Settings.microphone && !paused
         let language = languages.first { $0.id == Settings.microphoneLanguage }
@@ -285,137 +241,98 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func show(_ status: MicrophoneSession.Status) {
         switch status {
         case let .downloading(progress):
-            window.notices.show(.microphone, "Downloading the speech model… \(Int(progress * 100))%")
+            window.microphone.notices.show(.state, "Downloading the speech model… \(Int(progress * 100))%")
         case .listening:
-            window.notices.hide(.microphone)
+            window.microphone.notices.hide(.state)
         case .denied:
             Settings.microphone = false
             restartMicrophone()
+            // Its box is gone, so this goes to the top.
             window.notices.show(.microphone, "The microphone is not allowed",
                                 detail: "Turn on El Transcriptor under Microphone, then click Add Mic again.", settings: .microphone)
         case let .failed(reason):
-            window.notices.show(.microphone, "Could not use the microphone", detail: reason)
+            window.microphone.notices.show(.problem, "Could not use the microphone", detail: reason)
         }
     }
 
     private func renderMicrophone() {
-        window.microphone.show(title: "\(Conversation.microphoneName): \(name(of: Settings.microphoneLanguage))",
+        window.microphone.show(title: "\(Conversation.microphoneName): \(languageName(Settings.microphoneLanguage))",
                                finished: microphone.transcript.paragraphs(.original), live: microphone.transcript.liveText)
     }
 
-    @objc private func toggleMicrophone() {
+    private func toggleMicrophone() {
         Settings.microphone.toggle()
         restartMicrophone()
     }
 
-    @objc private func pickMicrophoneLanguage(_ item: NSMenuItem) {
-        guard let id = item.representedObject as? String else { return }
-        Settings.microphoneLanguage = id
-        restartMicrophone()
-    }
-
-    private func copyConversation() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(Conversation.text(audio: transcript, microphone: microphone.transcript), forType: .string)
-    }
+    /// What everyone said, as text.
+    private var conversation: String { Conversation.text(audio: transcript, microphone: microphone.transcript) }
 
     // MARK: Display
 
     private func render() {
         let live = transcript.liveText
-        window.original.show(title: "Audio: \(name(of: Settings.language))",
+        window.original.show(title: "Audio: \(languageName(Settings.language))",
                              finished: transcript.paragraphs(.original), live: live)
-        if translator != nil, let target = Settings.target {
-            window.translation.show(title: name(of: target),
+        if translation.isOn, let target = Settings.target {
+            window.translation.show(title: languageName(target),
                                     finished: transcript.paragraphs(.translation),
-                                    live: live.isEmpty ? "" : liveTranslation)
+                                    live: live.isEmpty ? "" : translation.liveText)
         }
     }
 
-    private func name(of identifier: String) -> String {
-        Locale.current.localizedString(forIdentifier: identifier) ?? identifier
-    }
+    private func languageName(_ id: String) -> String { LanguageChoice(id: id).name }
 
     // MARK: Menus
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        add(to: menu, "Show Window", #selector(showWindow))
-        add(to: menu, paused ? "Resume" : "Pause", #selector(togglePause))
+        menu.add("Show Window") { [self] in window.show() }
+        menu.add(paused ? "Resume" : "Pause") { [self] in togglePause() }
         menu.addItem(.separator())
 
-        addSpokenLanguages(to: submenu(of: menu, "Spoken Language"), current: Settings.language, action: #selector(pickLanguage))
-        addTargets(to: submenu(of: menu, "Translate To"))
-
-        let listen = submenu(of: menu, "Listen To")
-        add(to: listen, "All Mac Audio", #selector(pickApp), nil, on: Settings.sourceApp == nil)
+        addSpokenLanguages(to: menu.addSubmenu("Spoken Language"))
+        addTargets(to: menu.addSubmenu("Translate To"))
+        let listen = menu.addSubmenu("Listen To")
+        listen.add("All Mac Audio", on: Settings.sourceApp == nil) { [self] in pickApp(nil) }
         listen.addItem(.separator())
         for app in AudioProcessCatalog.apps() {
-            add(to: listen, app.name, #selector(pickApp), app.bundleID, on: app.bundleID == Settings.sourceApp)
+            listen.add(app.name, on: app.bundleID == Settings.sourceApp) { [self] in pickApp(app.bundleID) }
         }
-
-        add(to: menu, "Microphone", #selector(toggleMicrophone), on: Settings.microphone)
-        add(to: menu, "Identify Speakers", #selector(toggleSpeakers), on: Settings.speakers)
+        menu.add("Microphone", on: Settings.microphone) { [self] in toggleMicrophone() }
+        menu.add("Identify Speakers", on: Settings.speakers) { [self] in toggleSpeakers() }
 
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit El Transcriptor", action: #selector(NSApplication.terminate), keyEquivalent: "q")
     }
 
-    private func addSpokenLanguages(to spoken: NSMenu, current: String, action: Selector) {
-        for id in favoriteLanguages { add(to: spoken, name(of: id), action, id, on: id == current) }
-        spoken.addItem(.separator())
-        let moreSpoken = submenu(of: spoken, "More Languages")
-        for l in languages where !favoriteLanguages.contains(l.id) {
-            add(to: moreSpoken, l.displayName, action, l.id, on: l.id == current)
+    private func addSpokenLanguages(to menu: NSMenu) {
+        menu.addLanguages(languages.map { LanguageChoice(id: $0.id) }, favorites: favoriteLanguages, current: Settings.language) { [self] id in
+            Settings.language = id
+            languageJustPicked = true
+            restart()
+            // It follows this language until it gets its own.
+            if Settings.microphone { restartMicrophone() }
         }
     }
 
-    private func addTargets(to translate: NSMenu) {
-        add(to: translate, "Off", #selector(pickTarget), nil, on: Settings.target == nil)
-        for id in favoriteTargets { add(to: translate, name(of: id), #selector(pickTarget), id, on: id == Settings.target) }
-        translate.addItem(.separator())
-        let moreTargets = submenu(of: translate, "More Languages")
-        for t in targets where !favoriteTargets.contains(t.id) {
-            add(to: moreTargets, t.displayName, #selector(pickTarget), t.id, on: t.id == Settings.target)
+    private func addMicrophoneLanguages(to menu: NSMenu) {
+        menu.addLanguages(languages.map { LanguageChoice(id: $0.id) }, favorites: favoriteLanguages, current: Settings.microphoneLanguage) { [self] id in
+            Settings.microphoneLanguage = id
+            restartMicrophone()
         }
     }
 
-    private func submenu(of menu: NSMenu, _ title: String) -> NSMenu {
-        let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
-        let sub = NSMenu(title: title)
-        item.submenu = sub
-        return sub
-    }
-
-    private func add(to menu: NSMenu, _ title: String, _ action: Selector, _ value: String? = nil, on: Bool = false) {
-        let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
-        item.target = self
-        item.representedObject = value
-        item.state = on ? .on : .off
-    }
-
-    /// The menu bar of the app itself, so ⌘C, ⌘A, ⌘M, ⌘W and ⌘Q work.
-    private func makeMainMenu() -> NSMenu {
-        let main = NSMenu()
-        let app = submenu(of: main, "El Transcriptor")
-        app.addItem(withTitle: "Hide El Transcriptor", action: #selector(NSApplication.hide), keyEquivalent: "h")
-        app.addItem(withTitle: "Quit El Transcriptor", action: #selector(NSApplication.terminate), keyEquivalent: "q")
-        let edit = submenu(of: main, "Edit")
-        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        let windows = submenu(of: main, "Window")
-        windows.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize), keyEquivalent: "m")
-        windows.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom), keyEquivalent: "")
-        windows.addItem(withTitle: "Close", action: #selector(NSWindow.performClose), keyEquivalent: "w")
-        add(to: windows, "Show Window", #selector(showWindow))
-        return main
+    private func addTargets(to menu: NSMenu) {
+        menu.add("Off", on: Settings.target == nil) { [self] in pickTarget(nil) }
+        menu.addLanguages(targets.map { LanguageChoice(id: $0.id) }, favorites: favoriteTargets, current: Settings.target) { [self] in
+            pickTarget($0)
+        }
     }
 
     // MARK: Actions
 
-    @objc private func showWindow() { window.show() }
-
-    @objc private func togglePause() {
+    private func togglePause() {
         paused.toggle()
         restart()
         restartMicrophone()
@@ -424,36 +341,27 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func clear() {
         transcript.clear()
         speakers?.reset()
-        liveTranslation = ""
+        translation.clearLive()
         render()
     }
 
-    @objc private func pickLanguage(_ item: NSMenuItem) {
-        guard let id = item.representedObject as? String else { return }
-        Settings.language = id
-        languageJustPicked = true
-        restart()
-        // It follows this language until it gets its own.
-        if Settings.microphone { restartMicrophone() }
-    }
-
-    @objc private func toggleSpeakers() {
+    private func toggleSpeakers() {
         Settings.speakers.toggle()
         if !Settings.speakers {
             speakers = nil
-            window.notices.hide(.voices)
+            window.original.notices.hide(.voices)
         }
         restart()
     }
 
-    @objc private func pickTarget(_ item: NSMenuItem) {
-        Settings.target = item.representedObject as? String
+    private func pickTarget(_ id: String?) {
+        Settings.target = id
         languageJustPicked = true
         restart()
     }
 
-    @objc private func pickApp(_ item: NSMenuItem) {
-        Settings.sourceApp = item.representedObject as? String
+    private func pickApp(_ bundleID: String?) {
+        Settings.sourceApp = bundleID
         restart()
     }
 }

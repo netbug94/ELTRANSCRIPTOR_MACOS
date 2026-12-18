@@ -2,33 +2,34 @@ import AppKit
 import TranscriptorCore
 
 /// One box of text with its own Copy button, which copies all of it. Its title is the language; clicking it
-/// offers the others. Follows new text while scrolled to the
-/// bottom; stays put once you scroll up.
+/// offers the others. Follows new text while scrolled to the bottom; stays put once you scroll up.
 @MainActor
 final class TranscriptPane: NSView {
     private let title = NSButton(title: "", target: nil, action: nil)
-    private let textView: NSTextView
+    private let textView = NSTextView(usingTextLayoutManager: false)
     private let scrollView = NSScrollView()
     private let liveButton = NSButton(title: "↓ Back to live", target: nil, action: nil)
     private let copyButton = NSButton(title: "Copy", target: nil, action: nil)
     private var header = NSStackView()
     private var footer = NSStackView()
     private var finished: [Transcript.Paragraph] = []
+    private var live = ""
     /// One per person, in order; the voice model knows at most eight.
     private static let personColors: [NSColor] = [
         .systemBlue, .systemOrange, .systemGreen, .systemPink, .systemPurple, .systemTeal, .systemBrown, .systemRed,
     ]
-    private var live = ""
     /// Whether new text is followed. Only the user's own scrolling changes it, not the box changing size.
     private var following = true
+    /// The app itself is moving or changing the text.
     private var pinning = false
     private var checkScheduled = false
-    var onCopy: () -> Void = {}
+    /// About this box only.
+    let notices = Notices(frame: .zero)
+    var clipboard = NSPasteboard.general
     /// Fills the menu that opens from the title.
     var fillLanguageMenu: (NSMenu) -> Void = { _ in }
 
     override init(frame: NSRect) {
-        textView = NSTextView(usingTextLayoutManager: false)
         super.init(frame: frame)
 
         textView.isEditable = false
@@ -66,7 +67,7 @@ final class TranscriptPane: NSView {
         }
         header = NSStackView(views: [title, spacer(), liveButton])
         footer = NSStackView(views: [spacer(), copyButton])
-        let stack = NSStackView(views: [header, scrollView, footer])
+        let stack = NSStackView(views: [notices, header, scrollView, footer])
         stack.orientation = .vertical
         stack.distribution = .fill
         stack.spacing = 6
@@ -77,6 +78,7 @@ final class TranscriptPane: NSView {
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            notices.widthAnchor.constraint(equalTo: stack.widthAnchor),
             header.widthAnchor.constraint(equalTo: stack.widthAnchor),
             // Keeps the text box from jumping when "Back to live" appears.
             header.heightAnchor.constraint(equalToConstant: 24),
@@ -123,22 +125,7 @@ final class TranscriptPane: NSView {
         self.finished = finished
         self.live = live
 
-        let body: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 16), .foregroundColor: NSColor.labelColor]
-        var dim = body
-        dim[.foregroundColor] = NSColor.secondaryLabelColor
-        let text = NSMutableAttributedString()
-        for paragraph in finished {
-            if text.length > 0 { text.append(NSAttributedString(string: "\n", attributes: body)) }
-            if !paragraph.mark.isEmpty {
-                text.append(NSAttributedString(string: paragraph.mark, attributes: [
-                    .font: NSFont.boldSystemFont(ofSize: 16),
-                    .foregroundColor: paragraph.person.map { Self.personColors[($0 - 1) % Self.personColors.count] } ?? .labelColor,
-                ]))
-            }
-            text.append(NSAttributedString(string: paragraph.text, attributes: body))
-        }
-        if !live.isEmpty { text.append(NSAttributedString(string: (finished.isEmpty ? "" : "\n") + live, attributes: dim)) }
-
+        let text = Self.styled(finished, live: live)
         // Replace only what changed so a selection higher up survives.
         let old = storage.string as NSString
         let new = text.string as NSString
@@ -154,6 +141,25 @@ final class TranscriptPane: NSView {
         pinning = false
 
         if following { backToLive() }
+    }
+
+    private static func styled(_ finished: [Transcript.Paragraph], live: String) -> NSAttributedString {
+        let body: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 16), .foregroundColor: NSColor.labelColor]
+        var dim = body
+        dim[.foregroundColor] = NSColor.secondaryLabelColor
+        let text = NSMutableAttributedString()
+        for paragraph in finished {
+            if text.length > 0 { text.append(NSAttributedString(string: "\n", attributes: body)) }
+            if !paragraph.mark.isEmpty {
+                text.append(NSAttributedString(string: paragraph.mark, attributes: [
+                    .font: NSFont.boldSystemFont(ofSize: 16),
+                    .foregroundColor: paragraph.person.map { personColors[($0 - 1) % personColors.count] } ?? NSColor.labelColor,
+                ]))
+            }
+            text.append(NSAttributedString(string: paragraph.text, attributes: body))
+        }
+        if !live.isEmpty { text.append(NSAttributedString(string: (finished.isEmpty ? "" : "\n") + live, attributes: dim)) }
+        return text
     }
 
     @objc private func openLanguageMenu() {
@@ -209,11 +215,28 @@ final class TranscriptPane: NSView {
         }
     }
 
-    @objc private func copyAll() {
+    /// Says above the box that its text was copied, or that there is none.
+    func showCopied() {
+        let (shown, other, title): (Notices.Kind, Notices.Kind, String) = isEmpty
+            ? (.nothingToCopy, .copied, "Nothing to copy yet") : (.copied, .nothingToCopy, "Copied")
+        notices.hide(other)
+        notices.show(shown, title, for: 1.5)
+    }
+
+    private var isEmpty: Bool { finished.isEmpty && live.isEmpty }
+
+    @objc func copyAll() {
         let all = [Transcript.text(finished), live].filter { !$0.isEmpty }.joined(separator: "\n")
-        guard !all.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(all, forType: .string)
-        onCopy()
+        clipboard.copy(all)
+        showCopied()
+    }
+}
+
+extension NSPasteboard {
+    /// Replaces what is on the clipboard, unless there is nothing to replace it with.
+    func copy(_ text: String) {
+        guard !text.isEmpty else { return }
+        clearContents()
+        setString(text, forType: .string)
     }
 }

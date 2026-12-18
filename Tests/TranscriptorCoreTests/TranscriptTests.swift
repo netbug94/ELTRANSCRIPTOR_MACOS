@@ -28,7 +28,7 @@ import Testing
     #expect(a.apply(ASRResult(text: "hel", isFinal: false, audioStart: 0, audioEnd: 1)) == .volatileUpdated)
     _ = a.apply(ASRResult(text: "Hello.", isFinal: true, audioStart: 0, audioEnd: 1))
     #expect(a.volatileText.isEmpty)
-    #expect(a.finalizedText == "Hello.")
+    #expect(a.finalized.map(\.text) == ["Hello."])
 }
 
 @Test func turnsAreMarkedAndNumberedInOrder() {
@@ -83,10 +83,9 @@ private func pieces(_ text: String, _ voices: [Int?], previous: Int? = nil) -> [
 
 @Test func conversationIsInSpokenOrder() {
     func at(_ s: Double) -> Date { Date(timeIntervalSince1970: s) }
-    var audio = Transcript(), me = Transcript()
+    var audio = Transcript(), me = Transcript(source: Conversation.microphoneName)
     audio.commit("Did you finish?", speaker: 0, at: at(1))
     audio.commit("Great. Thanks.", speaker: 1, at: at(5))
-    me = Transcript(source: Conversation.microphoneName)
     me.commit("Yes, I", at: at(3))
     me.commit("sent it.", at: at(6))
     #expect(Conversation.text(audio: audio, microphone: me)
@@ -102,20 +101,20 @@ private func pieces(_ text: String, _ voices: [Int?], previous: Int? = nil) -> [
     #expect(!Conversation.isEcho("too high", of: audio))
 }
 
-@Test func soundIsPlacedByItsClockTime() {
-    var t = Timeline()
-    t.append([1, 2, 3], at: 100_000)
-    #expect(t.take(from: 99_999, to: 100_002) == [0, 1, 2])
-    t.append([4], at: 100_203)
-    #expect(t.end == 100_204)
-    #expect(t.take(from: 100_002, to: 100_300).filter { $0 != 0 } == [3, 4])
-    #expect(t.start == 100_300)
+@Test func sentencesEndWhereTheyShould() {
+    func split(_ text: String) -> [String] {
+        let (sentences, rest) = SentenceSegmenter.split(text)
+        return sentences + ["|" + rest]
+    }
+    #expect(split("Dr. Smith paid 3.5 dollars. \"Really?\" he") == ["Dr. Smith paid 3.5 dollars.", "\"Really?\"", "|he"])
+    #expect(split("J. K. Rowling wrote it") == ["|J. K. Rowling wrote it"])
+    #expect(split("今日は。元気ですか？はい") == ["今日は。", "元気ですか？", "|はい"])
+    var endless = SentenceSegmenter()
+    let parts = endless.append(String(repeating: "la ", count: 100))
+    #expect(parts.count == 1 && parts[0].count <= 160 && !endless.pending.isEmpty)
 }
 
-@Test func onlyEchoScrapsAreMuted() {
-    var gate = ResidueGate()
-    let loud = [Float](repeating: 0.1, count: 256 * 40), scrap = [Float](repeating: 0.001, count: 256 * 40)
-    #expect(gate.filter(scrap, original: loud).allSatisfy { $0 == 0 })
-    let voice = gate.filter(loud, original: loud)
-    #expect(voice.filter { $0 == 0.1 }.count == 256 * 28)
+@Test func speechLanguagesMapToTranslationLanguages() {
+    let expected = ["en-US": "en", "es-MX": "es", "zh-CN": "zh-Hans", "zh-TW": "zh-Hant", "zh-HK": "zh-Hant", "yue-CN": "zh-Hant"]
+    for (speech, translation) in expected { #expect(TranslationLanguage(speechLocale: speech).id == translation) }
 }

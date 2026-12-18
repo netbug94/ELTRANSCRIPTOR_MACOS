@@ -18,7 +18,7 @@ the Mac. Needs macOS 26.4+ on Apple silicon.
 - Each box has Copy (everything in it) at its bottom right; it follows new text unless you
   scroll up.
 - The red Clear button, bottom left, needs a second click within 3 seconds.
-- All messages show as stacked cards at the top.
+- Messages show as cards above the box they are about; those about the whole app show at the top.
 
 ## Install
 
@@ -62,10 +62,17 @@ open -n -W --stdout /tmp/eltranscriptor.log "/Applications/El Transcriptor.app" 
 Add `--seconds N` to listen longer, `--no-text` to print word counts instead of words, or an audio file to
 transcribe that.
 
+## Code
+
+- `Sources/TranscriptorCore`: no user interface. `Audio` captures sound and removes echo, `Speech` turns it into
+  text, `Speakers` tells who said it, `Text` holds the transcripts, sentences and translation.
+- `Sources/ElTranscriptor`: the app. `AppController` connects the window and menus to the two transcripts.
+- `swift test` runs the tests. A few use Apple's English speech model.
+
 ## License
 
-Voices are told apart with [FluidAudio](https://github.com/FluidInference/FluidAudio) (Apache 2.0) and NVIDIA's
-Nemotron 3 Diarization model.
+Voices are told apart and echo is removed with [FluidAudio](https://github.com/FluidInference/FluidAudio)
+(Apache 2.0), using NVIDIA's Nemotron 3 Diarization model and the LocalVQE model.
 
 [PolyForm Noncommercial 1.0.0](LICENSE.md): free for noncommercial use only. The software is
 provided as is, without any warranty, and the authors are not liable for damages arising from it.

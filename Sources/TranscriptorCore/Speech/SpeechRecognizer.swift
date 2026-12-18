@@ -3,27 +3,28 @@ import CoreMedia
 import Foundation
 import Speech
 
-/// One recognizer update. Times are seconds since the first sample fed.
-public struct ASRResult: Sendable, Equatable {
-    public var text: String
-    /// Final results never change again; the others are a fast guess that will be replaced.
-    public var isFinal: Bool
-    public var audioStart: Double
-    public var audioEnd: Double
-    public var words: [TimedWord]
-
-    public init(text: String, isFinal: Bool, audioStart: Double, audioEnd: Double, words: [TimedWord] = []) {
-        self.text = text
-        self.isFinal = isFinal
-        self.audioStart = audioStart
-        self.audioEnd = audioEnd
-        self.words = words
-    }
+/// A recognized word with its place in the audio. `text` keeps its leading space.
+struct TimedWord: Equatable {
+    var text: String
+    var start: Double
+    var end: Double
 }
 
-public struct RecognizerError: Error, LocalizedError {
+/// One recognizer update. Times are seconds since the first sample fed.
+struct ASRResult {
+    var text: String
+    /// Final results never change again; the others are a fast guess that will be replaced.
+    var isFinal: Bool
+    var audioStart: Double
+    var audioEnd: Double
+    /// Only in final results.
+    var words: [TimedWord] = []
+}
+
+/// A problem with a message for the user.
+struct TranscriptionError: LocalizedError {
     let message: String
-    public var errorDescription: String? { message }
+    var errorDescription: String? { message }
 }
 
 /// Apple's on-device recognizers: SpeechTranscriber, falling back to DictationTranscriber for
@@ -76,7 +77,7 @@ public final class SpeechRecognizer: @unchecked Sendable {
         }
 
         let status = await AssetInventory.status(forModules: [module])
-        if status == .unsupported { throw RecognizerError(message: "No speech model supports \(language.id).") }
+        if status == .unsupported { throw TranscriptionError(message: "No speech model supports \(language.id).") }
         if status != .installed, let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
             let observation = request.progress.observe(\.fractionCompleted) { p, _ in downloading(p.fractionCompleted) }
             defer { observation.invalidate() }
@@ -84,7 +85,7 @@ public final class SpeechRecognizer: @unchecked Sendable {
         }
 
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
-            throw RecognizerError(message: "The recognizer did not report an audio format.")
+            throw TranscriptionError(message: "The recognizer did not report an audio format.")
         }
         let analyzer = SpeechAnalyzer(modules: [module],
                                       options: .init(priority: .userInitiated, modelRetention: .processLifetime))
@@ -94,7 +95,7 @@ public final class SpeechRecognizer: @unchecked Sendable {
     }
 
     func start() async throws -> AsyncThrowingStream<ASRResult, Error> {
-        guard let analyzer else { throw RecognizerError(message: "Recognizer not prepared.") }
+        guard let analyzer else { throw TranscriptionError(message: "Recognizer not prepared.") }
         let (audio, continuation) = AsyncStream<AnalyzerInput>.makeStream()
         input = continuation
         let (results, output) = AsyncThrowingStream<ASRResult, Error>.makeStream()

@@ -31,17 +31,22 @@ public final class TranscriptionPipeline: @unchecked Sendable {
         self.speakers = speakers
     }
 
-    /// Runs until `stop()` is called. Events arrive in order.
+    /// Runs until `stop()` is called. Events arrive in order. After an error nothing is left running.
     public func run(onEvent: @escaping @Sendable (Event) -> Void) async throws {
+        do {
+            try await transcribe(onEvent)
+        } catch {
+            await stop()
+            throw error
+        }
+    }
+
+    private func transcribe(_ onEvent: @escaping @Sendable (Event) -> Void) async throws {
         let format = try await recognizer.prepare { onEvent(.downloading($0)) }
         let results = try await recognizer.start()
         speakers?.beginRun()
-        do {
-            try startSource(format)
-        } catch {
-            await recognizer.finish()
-            throw error
-        }
+        // Nothing else would end the results of a run that was stopped before it got here.
+        guard try startSource(format) else { return await recognizer.finish() }
         onEvent(.listening)
 
         var assembler = TranscriptAssembler()
@@ -109,13 +114,15 @@ public final class TranscriptionPipeline: @unchecked Sendable {
         return stream
     }
 
-    private func startSource(_ format: AVAudioFormat) throws {
+    /// False if `stop()` came first.
+    private func startSource(_ format: AVAudioFormat) throws -> Bool {
         try queue.sync {
-            guard !stopped else { return }
+            guard !stopped else { return false }
             conditioner = AudioConditioner(output: format)
             try source.start { [self] audio in
                 queue.async { self.ingest(audio) }
             }
+            return true
         }
     }
 

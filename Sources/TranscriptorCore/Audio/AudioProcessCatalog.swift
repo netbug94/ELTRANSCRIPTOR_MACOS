@@ -16,9 +16,7 @@ public struct AudioApp: Sendable, Hashable {
 
 public enum AudioProcessCatalog {
     static func allProcesses() throws -> [AudioProcess] {
-        let ids = try AudioObject.getArray(AudioObjectID(kAudioObjectSystemObject),
-                                           kAudioHardwarePropertyProcessObjectList,
-                                           of: AudioObjectID.self, zero: 0)
+        let ids = try AudioObject.getIDs(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList)
         return ids.compactMap { id in
             guard let pid = try? AudioObject.get(id, kAudioProcessPropertyPID, initial: pid_t(0)) else { return nil }
             let bundle = (try? AudioObject.getString(id, kAudioProcessPropertyBundleID)) ?? nil

@@ -8,6 +8,8 @@ final class MicrophoneSession {
         case downloading(Double), listening, denied, failed(String)
     }
 
+    private struct Denied: Error {}
+
     private(set) var transcript = Transcript(source: Conversation.microphoneName)
     var onChange: () -> Void = {}
     var onStatus: (Status) -> Void = { _ in }
@@ -15,40 +17,23 @@ final class MicrophoneSession {
     var isEcho: (String) -> Bool = { _ in false }
 
     private let echoRemover = EchoRemover()
-    private var pipeline: TranscriptionPipeline?
-    private var runTask: Task<Void, Never>?
-    private var generation = 0
+    private lazy var runner = PipelineRunner(onEvent: { [weak self] in self?.handle($0) }, onFailure: { [weak self] error in
+        self?.onStatus(error is Denied ? .denied : .failed(error.localizedDescription))
+    })
 
     /// Stops what is running, then listens in `language`; nil just stops.
     func restart(_ language: SpeechRecognizer.Language?) {
-        generation += 1
-        let current = generation
-        let oldPipeline = pipeline
-        let oldTask = runTask
-        pipeline = nil
-        runTask = Task {
-            await oldPipeline?.stop()
-            await oldTask?.value
+        runner.restart(stopped: { [self] in
             transcript.flush()
             onChange()
-            guard let language, current == generation else { return }
-            guard await AVCaptureDevice.requestAccess(for: .audio) else {
-                if current == generation { onStatus(.denied) }
-                return
-            }
-            guard current == generation else { return }
+        }, make: { [echoRemover] in
+            guard let language else { return nil }
+            guard await AVCaptureDevice.requestAccess(for: .audio) else { throw Denied() }
             // Loads in the background; the microphone works meanwhile. If it fails, `isEcho` is what is left.
-            Task { [echoRemover] in try? await echoRemover.prepare() }
-            let pipeline = TranscriptionPipeline(source: EchoFreeMicrophone(remover: echoRemover), recognizer: SpeechRecognizer(language: language))
-            self.pipeline = pipeline
-            do {
-                try await pipeline.run { [weak self] event in
-                    DispatchQueue.main.async { self?.handle(event, generation: current) }
-                }
-            } catch {
-                if current == generation { onStatus(.failed(error.localizedDescription)) }
-            }
-        }
+            Task { try? await echoRemover.prepare() }
+            return TranscriptionPipeline(source: EchoFreeMicrophone(remover: echoRemover),
+                                         recognizer: SpeechRecognizer(language: language))
+        })
     }
 
     func clear() {
@@ -56,12 +41,12 @@ final class MicrophoneSession {
         onChange()
     }
 
-    private func handle(_ event: TranscriptionPipeline.Event, generation current: Int) {
+    private func handle(_ event: TranscriptionPipeline.Event) {
         switch event {
         case let .downloading(progress):
-            if current == generation { onStatus(.downloading(progress)) }
+            onStatus(.downloading(progress))
         case .listening:
-            if current == generation { onStatus(.listening) }
+            onStatus(.listening)
         case let .partial(text):
             transcript.setLive(isEcho(text) ? "" : text)
             onChange()

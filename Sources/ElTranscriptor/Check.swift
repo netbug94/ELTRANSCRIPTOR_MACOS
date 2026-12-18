@@ -19,9 +19,8 @@ func runCheck(_ arguments: [String]) -> Never {
     Task { [file, seconds, showText] in
         let languages = await SpeechRecognizer.languages()
         guard let language = languages.first(where: { $0.id == "en-US" }) else { print("en-US unavailable"); exit(1) }
-        let source: AudioSource
         let fileSource = file.map { FileAudioSource(url: URL(fileURLWithPath: $0)) }
-        source = fileSource ?? ProcessTapSource(target: .systemWide)
+        let source: AudioSource = fileSource ?? ProcessTapSource(target: .systemWide)
         let speakers = SpeakerTracker()
         do {
             try await speakers.prepare { _ in }

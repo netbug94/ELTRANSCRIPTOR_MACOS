@@ -1,12 +1,12 @@
 import AppKit
 
-/// The one place where the app tells the user anything: cards stacked at the top of the window,
-/// at most one per kind.
+/// How the app tells the user anything: stacked cards, at most one per kind. Every box has its own above it,
+/// for what concerns only that box; those at the top of the window are for everything else.
 @MainActor
 final class Notices: NSStackView {
     /// In the order they are stacked.
     enum Kind: Int, CaseIterable {
-        case problem, silence, state, voices, translation, microphone, confirmClear, copied
+        case problem, silence, state, voices, translation, microphone, confirmClear, copied, nothingToCopy
     }
 
     private var cards: [Kind: NoticeCard] = [:]
@@ -36,6 +36,8 @@ final class Notices: NSStackView {
         }
     }
 
+    func isShowing(_ kind: Kind) -> Bool { cards[kind] != nil }
+
     func hide(_ kind: Kind) {
         timers[kind]?.cancel()
         cards.removeValue(forKey: kind)?.removeFromSuperview()
@@ -54,8 +56,8 @@ final class Notices: NSStackView {
     private func color(of kind: Kind) -> NSColor {
         switch kind {
         case .problem, .confirmClear: .systemRed
-        case .silence, .translation: .systemOrange
-        case .state, .voices, .microphone: .systemBlue
+        case .silence, .translation, .microphone: .systemOrange
+        case .state, .voices, .nothingToCopy: .systemBlue
         case .copied: .systemGreen
         }
     }
